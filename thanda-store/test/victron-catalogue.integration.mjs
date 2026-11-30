@@ -22,7 +22,7 @@ try {
   assert.equal(state.rows.length,2); assert.ok(state.error); assert.notEqual(state.signature,state.acknowledged_signature);
   await assert.rejects(()=>saveCatalogueEvidence(pool,[],observedAt),/Incomplete/);
   await refreshReview(pool,request); state=(await pool.query('SELECT * FROM victron_catalogue_review')).rows[0]; assert.equal(state.error,null);
-  const candidate={...product,description:'120V inverter',all_stock_by_warehouse:{af_sa_inzuzo:2}};
+  const candidate={...product,description:'Solar home system',all_stock_by_warehouse:{af_sa_inzuzo:2}};
   await saveCatalogueEvidence(pool,[candidate],observedAt);
   await refreshReview(pool,request);
   await pool.query('UPDATE victron_catalogue_review SET acknowledged_signature=signature');
@@ -73,6 +73,6 @@ try {
   await saveCatalogueEvidence(pool,[{...candidate,price:0}],observedAt);
   await refreshReview(pool,request);
   state=(await pool.query('SELECT * FROM victron_catalogue_review')).rows[0];
-  assert.equal(state.rows.find(row=>row.company==='thanda-solar').reviewAction,null,'accepted voltage does not waive malformed prices');
+  assert.equal(state.rows.find(row=>row.company==='thanda-solar').reviewAction,null,'accepted regional advice does not waive malformed prices');
   console.log('Store integration passed: snapshots, recovery, stock-return alerts, scoped 90-day ignores, undo and advisory acceptance.');
 } finally { await pool.end(); }

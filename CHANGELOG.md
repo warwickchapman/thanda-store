@@ -4,6 +4,8 @@ All notable production-facing changes are recorded here. This project does not y
 
 ## Unreleased
 
+- Victron 120V-only models use the normal catalogue review flow. New Xero descriptions begin with `Victron *120V*`. Replenishment marks 120V products in the uploaded E-Order cart with a US flag, voltage label and pink row highlight.
+
 - Victron selling-price batches now use the same confirmation panel as purchase-cost batches. Review keeps the checked rows in the price table and brings the confirmation button into view.
 
 - Catalogue review now compares Xero selling prices as well as purchase costs. Selling-price differences remain visible when the cost already matches, with the current Xero amount, catalogue list price and difference shown separately. Administrators can approve one correction or a batch of up to 50 for one company. The Hub changes only the selling amount, preserves live account/tax and stock fields, and confirms every result before reporting success; changed or uncertain items cannot be silently retried.

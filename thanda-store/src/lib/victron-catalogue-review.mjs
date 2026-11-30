@@ -3,8 +3,10 @@ import { prices } from './victron-pricing.mjs';
 export { prices } from './victron-pricing.mjs';
 import { retirementReason } from './victron-catalogue-lifecycle.mjs';
 import { skuReplacementContext, stockSku as article } from './victron-sku-family.mjs';
+import { isVictron120VOnly, victron120VDescription } from './victron-voltage.mjs';
 
 export const companies = ['thanda-solar', 'sensible-solar'];
+const legacyVoltageAdvice = /^120V-only model: South African eligibility requires review\.\s*/;
 export const fingerprint = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 // A price approval concerns this exact item and before/after amount. Stock,
 // descriptions and observation timestamps can refresh without changing it.
@@ -23,10 +25,7 @@ export function exclusion(product) {
   // The supplier's "Solar panels and cables" category also contains SCA
   // accessories and SLS SolarSense. Only these article prefixes are panels.
   if (/^(SPM|SPP)/.test(sku)) return 'Victron solar panels are excluded in South Africa.';
-  const advice = [];
-  if (/\b120V\b/i.test(description) && !/\b230V\b/i.test(description)) advice.push('120V-only model: South African eligibility requires review.');
-  if (/solar home system/i.test(description)) advice.push('Solar home system: South African eligibility requires review.');
-  return advice.length ? advice.join(' ') : null;
+  return /solar home system/i.test(description) ? 'Solar home system: South African eligibility requires review.' : null;
 }
 // Review priority is literal-SKU warehouse evidence, not company stock or a
 // replacement/retail family's total. Other warehouses cannot establish ZA stock.
@@ -103,13 +102,17 @@ export function reviewCatalogue({ catalogue, items, successions = [], history = 
       const pricing = prices(product);
       const target = company === 'thanda-solar' ? pricing.cost : pricing.sensible;
       const excluded = exclusion(product);
-      // Only regional/voltage advice can be accepted. Independent hard gates
+      // Only regional advice can be accepted. Independent hard gates
       // must still run even when the advisory reason would otherwise mask them.
       const advisory = excluded && !/^(SPM|SPP)/.test(sku) ? excluded : null;
       const decision = decisionBySku.get(`${company}:${sku}`);
       const alias = !item && items[company].find(p => article(p.Code) === article(sku));
       const ending = /available\s+until\s+stock\s+0/i.test(product.description || '');
-      const base = { company, sku, name: product.description || sku, ...relationships, observedAt,
+      const description = [product.description, product.product_data?.name]
+        .find(value => typeof value === 'string' && value.trim()) || sku;
+      // The existing Hub creation command uses this text for both Xero descriptions.
+      const name = isVictron120VOnly(product) ? victron120VDescription(description) : description;
+      const base = { company, sku, name, ...relationships, observedAt,
         listSource: pricing.listSource ?? null, cost: pricing.cost ?? null, list: pricing.list ?? null, proposed: target ?? null,
         itemId: item?.ItemID ?? null, previous: item?.PurchaseDetails?.UnitPrice ?? null,
         ...literalStock(item), zaStock: zaWarehouseStock(product), eligibleForArchiveReview: false,
@@ -203,7 +206,7 @@ export async function readReviewDecisions(db) {
   for (const record of records) {
     const key = `${record.company}:${record.sku}`;
     const decision = bySku.get(key) || { company: record.company, sku: record.sku };
-    if (record.action === 'review-approved') decision.approvedReason = record.approved_reason;
+    if (record.action === 'review-approved') decision.approvedReason = record.approved_reason?.replace(legacyVoltageAdvice, '') || null;
     else decision.ignoredUntil = record.ignored_until ? new Date(record.ignored_until).toISOString() : null;
     bySku.set(key, decision);
   }

@@ -8,6 +8,7 @@ import { loadInventoryScope } from '../src/lib/inventory-scope.mjs';
 import { stockSku, predecessorSkusForFamily, victronSkuFamilyResolver } from '../src/lib/victron-sku-family.mjs';
 import { backorderQuantityAfterInbound } from '../src/lib/victron-order-sync.mjs';
 import * as replenishment from '../src/lib/victron-replenishment.mjs';
+import { isVictron120VOnly } from '../src/lib/victron-voltage.mjs';
 
 // Run the real report route. All stock-scope and planning logic is real; only
 // admin auth and local SQL reads are replaced. No provider client is present.
@@ -32,9 +33,14 @@ async function harness(options = {}) {
       previously_tracked: options.previouslyTracked || {}, known_victron_codes: [] }]
     : options.requirements || [] }) }, { products: options.stockProducts || products,
     successions: options.successions || successions, runs: sourceRuns, now: checkedAt });
-  const queries = [], healthOptions = [];
-  const pool = { query: async sql => {
+  const queries = [], healthOptions = [], catalogueReads = [];
+  const pool = { query: async (sql, parameters) => {
     queries.push(sql);
+    if (sql.includes('FROM victron_catalogue_evidence')) {
+      catalogueReads.push(parameters);
+      if (options.noCatalogueTable) throw Object.assign(new Error('Not installed'), { code: '42P01' });
+      return { rows: (options.catalogue || []).filter(product => parameters[0].includes(product.sku.toUpperCase())).map(product => ({ product })) };
+    }
     if (sql.includes('FROM products')) return { rows: products };
     if (sql.includes('FROM xero_sales_invoice_lines')) return { rows: options.sales || [] };
     if (sql.includes('FROM supplier_inbound_orders inbound')) return { rows: [] };
@@ -66,13 +72,14 @@ async function harness(options = {}) {
     '@/lib/data-freshness': { getDataHealth: async settings => { healthOptions.push({ ...settings }); return dataHealth; } },
     '@/lib/data-freshness.mjs': { supplierStockObservation },
     '@/lib/victron-replenishment.mjs': replenishment,
+    '@/lib/victron-voltage.mjs': { isVictron120VOnly },
   };
   const exports = {};
   vm.runInNewContext(compiled, { exports, require: name => {
     assert.ok(name in modules, `Unexpected import ${name}`);
     return modules[name];
   }, Response, Date, Set, Map, Error, console: { error: (...args) => errors.push(args) } });
-  return { queries, healthOptions, errors, get: async () => {
+  return { queries, healthOptions, catalogueReads, errors, get: async () => {
     const response = await exports.GET();
     return { status: response.status, body: await response.json() };
   } };
@@ -193,4 +200,75 @@ test('missing scope fails closed and unauthorised access makes no planning queri
   assert.equal((await unauthorised.get()).status, 403);
   assert.equal(unauthorised.queries.length, 0);
   assert.equal(unauthorised.healthOptions.length, 0);
+});
+
+test('cart voltage follows the literal predecessor while planning still uses its current successor', async () => {
+  const old = 'PMP482305010', current = 'PMP482305012';
+  const h = await harness({ products: [{ ...supplierProduct(current), name: 'MultiPlus II 230V' }],
+    cart: [{ sku: old, quantity: 2, uploaded_at: observedAt }],
+    catalogue: [{ sku: old, description: 'MultiPlus II 120V' }, { sku: current, description: 'MultiPlus II 230V' }] });
+  const result = await h.get();
+  assert.equal(result.status, 200);
+  assert.equal(result.body.items[0].sku, current);
+  assert.equal(result.body.items[0].provisional, 2);
+  assert.deepEqual(result.body.items[0].cart120VSkus, [old]);
+  assert.equal(h.catalogueReads.length, 1, 'one local supplier-evidence read for the whole cart');
+  assert.deepEqual([...h.catalogueReads[0][0]], [old, `${old}R`]);
+});
+
+test('a 120V successor never makes a different literal cart model a 120V warning', async () => {
+  const old = 'PMP482305010', current = 'PMP482305012';
+  for (const catalogue of [[], [{ sku: old, description: 'MultiPlus II 230V' }]]) {
+    const h = await harness({ products: [{ ...supplierProduct(current), name: 'MultiPlus II 120V' }],
+      cart: [{ sku: old, quantity: 1, uploaded_at: observedAt }], catalogue });
+    const result = await h.get();
+    assert.equal(result.status, 200);
+    assert.deepEqual(result.body.items[0].cart120VSkus, [], 'a family relationship is no voltage evidence');
+  }
+});
+
+test('cart voltage may use an R packaging alias only when exact evidence is unavailable', async () => {
+  const base = 'PMP482305012', retail = `${base}R`;
+  for (const [exact, expected] of [
+    [null, [retail]],
+    [{ sku: retail, description: 'MultiPlus II 230V' }, []],
+    [{ sku: retail, description: 'MultiPlus II 120V / 240V AC' }, []],
+  ]) {
+    const h = await harness({ cart: [{ sku: retail, quantity: 1, uploaded_at: observedAt }],
+      catalogue: [{ sku: base, description: 'MultiPlus II 120 V AC' }, ...(exact ? [exact] : [])] });
+    const result = await h.get();
+    assert.equal(result.status, 200);
+    assert.deepEqual(result.body.items[0].cart120VSkus, expected);
+    assert.equal(result.body.items[0].sku, base);
+  }
+});
+
+test('cart warnings preserve each literal 120V SKU in a grouped row and flag unmatched saved supplier models', async () => {
+  const old = 'PMP482305010', current = 'PMP482305012', unmatched = 'PIN120000001';
+  const h = await harness({ cart: [
+    { sku: old, quantity: 1, uploaded_at: observedAt },
+    { sku: `${old}R`, quantity: 2, uploaded_at: observedAt },
+    { sku: unmatched, quantity: 3, uploaded_at: observedAt },
+    { sku: 'UNKNOWN', quantity: 4, uploaded_at: observedAt },
+  ], catalogue: [{ sku: old, description: 'MultiPlus II 120V' }, { sku: unmatched, description: 'Phoenix 120V AC' }] });
+  const result = await h.get();
+  assert.equal(result.status, 200);
+  assert.equal(result.body.items[0].sku, current);
+  assert.deepEqual(result.body.items[0].cart120VSkus, [old, `${old}R`]);
+  assert.deepEqual(result.body.provisionalCart.unmatchedLines, [
+    { sku: unmatched, quantity: 3, is120V: true }, { sku: 'UNKNOWN', quantity: 4, is120V: false },
+  ]);
+  assert.equal(h.catalogueReads.length, 1);
+});
+
+test('cart voltage falls back to saved literal Store evidence on installations without the optional supplier table', async () => {
+  const h = await harness({ noCatalogueTable: true,
+    products: [{ ...supplierProduct(), name: 'MultiPlus II 120V' }],
+    cart: [{ sku: 'PMP482305012', quantity: 1, uploaded_at: observedAt }] });
+  const result = await h.get();
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.body.items[0].cart120VSkus, ['PMP482305012']);
+  const empty = await harness();
+  assert.equal((await empty.get()).status, 200);
+  assert.equal(empty.catalogueReads.length, 0, 'an empty cart adds no supplier-evidence query');
 });

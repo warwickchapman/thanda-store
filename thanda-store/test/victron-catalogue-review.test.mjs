@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { prices, exclusion, reviewCatalogue, advanceHistory, changeSignature, zaWarehouseStock, needsAttention, catalogueCounts, archiveCompletionRecorded } from '../src/lib/victron-catalogue-review.mjs';
+import { prices, exclusion, reviewCatalogue, advanceHistory, changeSignature, zaWarehouseStock, needsAttention, catalogueCounts, archiveCompletionRecorded, readReviewDecisions } from '../src/lib/victron-catalogue-review.mjs';
 import { readItems } from '../src/lib/victron-catalogue-service.mjs';
+import { isVictron120VOnly, victron120VDescription } from '../src/lib/victron-voltage.mjs';
 const now = Date.now(), observedAt = new Date(now).toISOString();
 const p = { sku:'PMP482305012', description:'MultiPlus II', currency:'ZAR', price:525, enduser_price_zar:{price:1000}, price_break_price:400 };
 const items = {'thanda-solar':[], 'sensible-solar':[]};
@@ -23,6 +24,22 @@ test('panel prefixes exclude panels without excluding category accessories or So
   assert.equal(exclusion({...p,description:'SmartSolar MPPT charge controller'}),null);
 });
 
+test('120V-only models follow normal creation with a labelled description', () => {
+  const product = { ...p, description: 'Victron Blue Smart Charger 120V NEMA', all_stock_by_warehouse: { af_sa_inzuzo: 0 } };
+  const rows = run({ catalogue: [product] });
+  assert.equal(rows.length, 2);
+  assert.ok(rows.every(row => row.kind === 'new' && row.reason === null));
+  assert.ok(rows.every(row => row.name === 'Victron *120V* Blue Smart Charger 120V NEMA'));
+  assert.equal(victron120VDescription(rows[0].name), rows[0].name);
+  assert.equal(victron120VDescription('Victron Energy 120 VAC Charger'), 'Victron *120V* Charger');
+  assert.equal(isVictron120VOnly('Charger 100–120 V AC'), true);
+  assert.equal(isVictron120VOnly({ description: 'Charger 120V', category: 'DC-DC converters' }), true);
+  assert.equal(isVictron120VOnly('Charger 120V/230VAC'), false);
+  assert.equal(isVictron120VOnly('Charger 120–240 V AC'), false);
+  assert.equal(isVictron120VOnly('Controller 120 V DC'), false);
+  assert.equal(run({ catalogue: [{ ...product, description: 'Dual-voltage charger 120V/230V' }] })[0].name, 'Dual-voltage charger 120V/230V');
+});
+
 test('ZA warehouse evidence preserves unknown and never borrows generic or overseas stock', () => {
   for (const value of [undefined,null,'','   ',true,[],{},-1,Infinity,'-1','1e3','0x10','invalid']) {
     assert.equal(zaWarehouseStock({stock_quantity:99,all_stock_by_warehouse:{af_sa_inzuzo:value,eu_nl_arvato:123}}),null);
@@ -34,10 +51,10 @@ test('ZA warehouse evidence preserves unknown and never borrows generic or overs
 
 test('ZA-stocked review candidates sort first; zero and unknown remain visible, uncounted', () => {
   const catalogue = [
-    {...p,sku:'PIN1',description:'120V inverter',all_stock_by_warehouse:{af_sa_inzuzo:0}},
-    {...p,sku:'PIN2',description:'120V inverter',stock_quantity:99},
-    {...p,sku:'PIN3',description:'120V inverter',all_stock_by_warehouse:{af_sa_inzuzo:3}},
-    {...p,sku:'PIN4',description:'120V inverter',all_stock_by_warehouse:{af_sa_inzuzo:20}},
+    {...p,sku:'PIN1',description:'Solar home system',all_stock_by_warehouse:{af_sa_inzuzo:0}},
+    {...p,sku:'PIN2',description:'Solar home system',stock_quantity:99},
+    {...p,sku:'PIN3',description:'Solar home system',all_stock_by_warehouse:{af_sa_inzuzo:3}},
+    {...p,sku:'PIN4',description:'Solar home system',all_stock_by_warehouse:{af_sa_inzuzo:20}},
   ];
   const rows = run({catalogue});
   for (const company of Object.keys(items)) {
@@ -54,9 +71,9 @@ test('ZA-stocked review candidates sort first; zero and unknown remain visible, 
 
 test('review priority does not borrow successor, retail sibling or Xero stock', () => {
   const catalogue = [
-    {...p,sku:'PMP482305010',description:'120V inverter'},
-    {...p,description:'120V inverter',all_stock_by_warehouse:{af_sa_inzuzo:2}},
-    {...p,sku:p.sku+'R',description:'120V inverter retail'},
+    {...p,sku:'PMP482305010',description:'Solar home system'},
+    {...p,description:'Solar home system',all_stock_by_warehouse:{af_sa_inzuzo:2}},
+    {...p,sku:p.sku+'R',description:'Solar home system retail'},
   ];
   const existing = {...items,'thanda-solar':[{Code:'PMP482305010',ItemID:'old',QuantityOnHand:20,PurchaseDetails:{UnitPrice:525}}]};
   const rows=run({catalogue,items:existing,successions:[{predecessor_sku:'PMP482305010',successor_sku:p.sku}]});
@@ -68,7 +85,7 @@ test('review priority does not borrow successor, retail sibling or Xero stock', 
 });
 
 test('silenced review rows do not alert; return to ZA stock alerts without quantity churn', () => {
-  const candidate={...p,description:'120V inverter',all_stock_by_warehouse:{af_sa_inzuzo:0}};
+  const candidate={...p,description:'Solar home system',all_stock_by_warehouse:{af_sa_inzuzo:0}};
   const quiet=run({catalogue:[candidate]});
   assert.equal(changeSignature(quiet),changeSignature([]));
   assert.equal(changeSignature(run({catalogue:[{...candidate,price:526}]})),changeSignature(quiet));
@@ -88,17 +105,17 @@ test('ZA quantity changes do not invalidate existing price or creation approvals
   }
 });
 
-const advisoryProduct = {...p,description:'120V inverter',all_stock_by_warehouse:{af_sa_inzuzo:3}};
+const advisoryProduct = {...p,description:'Solar home system',all_stock_by_warehouse:{af_sa_inzuzo:3}};
 const xeroAdvisory = cost => ({...items,'thanda-solar':[{Code:p.sku,ItemID:'item',IsPurchased:true,PurchaseDetails:{UnitPrice:cost}}]});
 test('review actions distinguish missing items, cost changes and existing current costs', () => {
   assert.equal(run({catalogue:[advisoryProduct]})[0].reviewAction,'new');
   const changed=run({catalogue:[advisoryProduct],items:xeroAdvisory(400)}).find(row=>row.company==='thanda-solar');
   const current=run({catalogue:[advisoryProduct],items:xeroAdvisory(525)}).find(row=>row.company==='thanda-solar');
   assert.equal(changed.reviewAction,'price'); assert.equal(current.reviewAction,'keep');
-  assert.match(changed.approvalReason,/120V/); assert.equal(changed.reviewBlocker,null);
+  assert.match(changed.approvalReason,/Solar home system/); assert.equal(changed.reviewBlocker,null);
 });
 
-test('accepting voltage advice cannot waive pricing, panel, alias, phase-out or purchasing gates', () => {
+test('accepting regional advice cannot waive pricing, panel, alias, phase-out or purchasing gates', () => {
   const approval={company:'thanda-solar',sku:p.sku,approvedReason:exclusion(advisoryProduct)};
   for (const price of [0,-1,null,'invalid']) {
     const row=run({catalogue:[{...advisoryProduct,price}],decisions:[approval]}).find(row=>row.company==='thanda-solar');
@@ -113,7 +130,7 @@ test('accepting voltage advice cannot waive pricing, panel, alias, phase-out or 
   }
   const aliases={...items,'thanda-solar':[{Code:p.sku+'R'}]};
   assert.equal(run({catalogue:[advisoryProduct],items:aliases,decisions:[approval]}).find(row=>row.company==='thanda-solar').reviewAction,null);
-  const old={...advisoryProduct,description:'120V inverter Available until stock 0'};
+  const old={...advisoryProduct,description:'Solar home system Available until stock 0'};
   assert.equal(run({catalogue:[old],decisions:[approval]}).find(row=>row.company==='thanda-solar').reviewAction,null);
   const panel={...advisoryProduct,sku:'SPM123'};
   assert.equal(run({catalogue:[panel],decisions:[{...approval,sku:panel.sku,approvedReason:exclusion(panel)}]}).find(row=>row.company==='thanda-solar').reviewAction,null);
@@ -129,10 +146,18 @@ test('approval accepts only the same advisory, company and literal SKU, never su
     const row=run({catalogue:[{...advisoryProduct,sku}],decisions:[approval],successions:[{predecessor_sku:'PMP482305010',successor_sku:p.sku}]}).find(row=>row.company==='thanda-solar');
     assert.equal(row.kind,'review');
   }
-  const changed=run({catalogue:[{...advisoryProduct,description:'Solar home system'}],decisions:[approval]}).find(row=>row.company==='thanda-solar');
-  assert.equal(changed.kind,'review'); assert.match(changed.approvalReason,/home system/i);
-  const additional=run({catalogue:[{...advisoryProduct,category:'Solar home system'}],items:xeroAdvisory(525),decisions:[approval]}).find(row=>row.company==='thanda-solar');
-  assert.equal(additional.kind,'review'); assert.match(additional.approvalReason,/120V.*home system/i);
+});
+
+test('previous combined voltage and solar-home-system approvals preserve the remaining advice', async () => {
+  const shippingAdvice = exclusion(advisoryProduct);
+  const oldVoltageAdvice = '120V-only model: South African eligibility requires review.';
+  const db = { query: async () => ({ rows: [
+    { action: 'review-approved', company: 'thanda-solar', sku: p.sku, approved_reason: `${oldVoltageAdvice} ${shippingAdvice}` },
+    { action: 'review-approved', company: 'sensible-solar', sku: p.sku, approved_reason: oldVoltageAdvice },
+  ] }) };
+  const rows = run({ catalogue: [advisoryProduct], decisions: await readReviewDecisions(db) });
+  assert.equal(rows.find(row => row.company === 'thanda-solar').kind, 'new');
+  assert.equal(rows.find(row => row.company === 'sensible-solar').kind, 'review');
 });
 
 test('ignore is company/SKU scoped, expires at its deadline and suppresses stock arrivals while active', () => {
@@ -287,6 +312,14 @@ const soldItem = (company, sku = p.sku, cost = company === 'thanda-solar' ? 525 
   QuantityOnHand: 0, PurchaseDetails: { UnitPrice: cost }, SalesDetails: { UnitPrice: selling }, ...changes,
 });
 const sellingRows = options => run(options).filter(row => row.kind === 'selling');
+
+test('voltage alone does not block prices on existing 120V-only items', () => {
+  const catalogue = [{ ...p, description: 'Blue Smart charger 120V' }];
+  const existing = { ...items, 'thanda-solar': [soldItem('thanda-solar', p.sku, 500, 1050)] };
+  const rows = run({ catalogue, items: existing }).filter(row => row.company === 'thanda-solar');
+  assert.deepEqual(rows.map(row => row.kind), ['price', 'selling']);
+  assert.ok(rows.every(row => !row.reason && !row.reviewBlocker));
+});
 
 test('Orion sales-price drift remains actionable for both companies when purchase costs are already correct', () => {
   const orion = { ...p, sku: 'ORI121236120', description: 'Orion-Tr isolated converter', price: 2265.38,

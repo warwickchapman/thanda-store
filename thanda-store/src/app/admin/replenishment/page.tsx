@@ -27,6 +27,7 @@ type ReportItem = {
   inbound: number | null;
   backorder: number | null;
   provisional: number;
+  cart120VSkus: string[];
   reserved: number | null;
   acceptedQuoteLines: Array<{
     quoteId: string;
@@ -65,7 +66,7 @@ type Report = {
   provisionalCart: {
     lineCount: number;
     uploadedAt: string | null;
-    unmatchedLines: { sku: string; quantity: number }[];
+    unmatchedLines: { sku: string; quantity: number; is120V?: boolean }[];
   };
   acceptedQuotes: {
     lastSuccessfulSyncAt: string | null;
@@ -107,6 +108,17 @@ type SortKey =
   | "suggestedOrder"
   | "status";
 type SortDirection = "asc" | "desc";
+
+function CartVoltageWarning({ skus }: { skus: string[] }) {
+  return <div className="mt-1 flex items-start gap-2 text-xs text-pink-950">
+    <svg role="img" aria-label="United States flag" viewBox="0 0 24 16" className="mt-0.5 h-4 w-6 shrink-0" fill="none" stroke="currentColor">
+      <rect x="0.5" y="0.5" width="23" height="15" rx="0.5" />
+      <path d="M10 0.5v7H0.5M10 2.5h13.5M10 4.5h13.5M10 6.5h13.5M0.5 8.5h23M0.5 10.5h23M0.5 12.5h23M0.5 14.5h23" />
+      <path d="M2.5 2.5h1m2 0h1m-4 2h1m2 0h1" strokeWidth="1.5" />
+    </svg>
+    <p><b>120V AC in E-Order cart</b><br />{skus.join(", ")}</p>
+  </div>;
+}
 
 function PlanningStatus({ item }: { item: ReportItem }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -1086,6 +1098,12 @@ export default function ReplenishmentPage() {
               )}
               </div>
               </details>
+              {report.provisionalCart.unmatchedLines.some((line) => line.is120V) && <ul className="mt-2 space-y-2">
+                {report.provisionalCart.unmatchedLines.filter((line) => line.is120V).map((line) => <li key={line.sku} className="rounded border border-pink-200 bg-pink-100 p-3">
+                  <CartVoltageWarning skus={[`${line.sku} × ${number(line.quantity)}`]} />
+                  <p className="mt-1 text-xs text-pink-950">Not matched to a current ordering item. Check this 120V model before ordering.</p>
+                </li>)}
+              </ul>}
             </section>
             </div>
           </>
@@ -1197,7 +1215,7 @@ export default function ReplenishmentPage() {
               </thead>
               <tbody>
                 {items.map((item) => (
-                  <tr key={item.sku} className="border-t border-zinc-100">
+                  <tr key={item.sku} className={`border-t border-zinc-100 ${item.cart120VSkus?.length ? "[&>td]:bg-pink-100" : ""}`}>
                     <td className="group relative border-r border-zinc-300 px-4 py-3">
                       <div className="flex items-center gap-1">
                         <p className="font-bold">{item.sku}</p>
@@ -1217,6 +1235,7 @@ export default function ReplenishmentPage() {
                           ? ` · last sold ${new Date(item.lastSoldAt).toLocaleDateString()}`
                           : ""}
                       </p>
+                      {!!item.cart120VSkus?.length && <CartVoltageWarning skus={item.cart120VSkus} />}
                       {!item.note && editingNote !== item.sku && (
                         <button
                           type="button"

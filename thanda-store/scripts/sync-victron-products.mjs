@@ -11,6 +11,7 @@ import { observeVictronSupplierStock } from '../src/lib/data-freshness.mjs';
 import { inventoryQuantity } from '../src/lib/inventory-scope.mjs';
 import { successorSkuFromDescription } from '../src/lib/victron-sku-family.mjs';
 import { prices } from '../src/lib/victron-pricing.mjs';
+import { isVictron120VOnly } from '../src/lib/victron-voltage.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -129,7 +130,7 @@ function buildProduct(product, existing, observedAt, inventoryItem, inventoryObs
   const name = normalizeText(product.description || productData.name, product.sku);
   const successorSku = successorSkuFromDescription(name);
   const imageUrl = selectImageUrl(product);
-  const is120vAc = /(^|[^0-9])120V([^0-9]|$)/i.test(name);
+  const is120vAc = isVictron120VOnly(product);
   const hidden = existing?.details?.hidden === true || existing?.details?.hidden === 'true';
   const stock = observeVictronSupplierStock(product, observedAt);
   const supplierStock = stock.quantity;

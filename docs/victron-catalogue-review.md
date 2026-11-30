@@ -108,6 +108,14 @@ parallel Victron creation preview, and existing audits are retained.
   without a second confirmation. The row shows progress and the outcome.
 - Click **Add to Xero** on a new-product row to create the displayed definition.
   Its purchase cost and initial selling price are shown before adding.
+- Victron 120V-only models follow the normal add and price review workflow. The
+  creation preview starts with `Victron *120V*`, followed by the supplier description.
+  The existing Hub command uses that text for the Xero selling and purchase
+  descriptions and the first 50 characters for the item name. Existing Xero items
+  receive price updates through the ordinary price review.
+  Creation still uses one Items preflight `GET` and one create-only `PUT /Items`
+  per approved single item or batch, with the existing quota checks. The label
+  adds zero supplier, Hub or Xero calls per action and zero scheduled calls.
 - Select up to 50 cost changes, selling-price changes or new products in one company
   and confirm the batch. Additions, costs and selling prices are separate selections.
   **Review selected selling prices** opens the same confirmation panel as cost changes.
@@ -133,8 +141,8 @@ parallel Victron creation preview, and existing audits are retained.
   **Solar panels and cables** also includes `SCA` cables/connectors and `SLS`
   SolarSense products; those prefixes are not panels and are not excluded by
   this rule. Store catalogue review and the Hub write
-  guard use the same prefix rule. 120V-only and solar-home-system products still
-  require review. The original supplier observation is retained.
+  guard use the same prefix rule. Solar-home-system products still require
+  regional review. The original supplier observation is retained.
 - Pricing applies to literal article codes, never across a successor family.
   `victron_sku_successions` provides predecessor/successor labels; the shared
   resolver recognises R packaging aliases and prevents automatic duplicate creation.
@@ -201,8 +209,8 @@ review queue; an administrator resolves candidates using the row actions.
   **Undo ignore** brings it back immediately. The next daily/manual comparison
   after expiry returns a ZA-stocked item to the active review queue. Stock arriving
   during the ignore period does not end it early.
-- Acceptance applies only to the displayed complete set of regional/voltage
-  advice. An additional advisory reopens review. Pricing errors, solar-panel
+- Acceptance applies only to the displayed regional advice. A changed advisory
+  reopens review. Pricing errors, solar-panel
   prefixes, duplicate packaging, phase-out creation and disabled or unknown
   purchasing status remain independent blockers. Hard-blocked rows show their
   reason and still offer ignore; they cannot be added or updated through review.

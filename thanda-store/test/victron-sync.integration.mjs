@@ -46,7 +46,7 @@ function catalogue() {
     supplier(predecessor, `MultiPlus 48/3000 230V *If 0, order ${successor}*`, 0),
     supplier(successor, 'MultiPlus 48/3000 230V'),
     supplier('SPM040000000', 'Solar panel'), supplier('REG120', 'Charger 120V'),
-    supplier('REGAPP120', 'Approved charger 120V'), supplier('MANUAL', 'Supplier name'),
+    supplier('REGAPP120', 'Approved solar home system'), supplier('MANUAL', 'Supplier name'),
     supplier(empty, 'Retained media product'), supplier('UNTRACKED-NEW', 'Unapproved global item'),
     ...(includeCold ? [supplier('COLD-NEW', 'New product while inventory is unavailable')] : [])];
 }
@@ -141,7 +141,7 @@ try {
   }
   await pool.query(`INSERT INTO victron_catalogue_events(actor,action,company,sku,details)
     VALUES('fixture','review-approved','thanda-solar','REGAPP120',$1::jsonb)`,
-  [JSON.stringify({ approvedReason: exclusion(supplier('REGAPP120', 'Approved charger 120V')) })]);
+  [JSON.stringify({ approvedReason: exclusion(supplier('REGAPP120', 'Approved solar home system')) })]);
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   // Bootstrap only the local controller tables; the job owns normal schema use.
   const { ensureVictronHttpSchema } = await import('../src/lib/victron-http.mjs');
@@ -153,12 +153,13 @@ try {
   assert.equal(first.requests.find(call => call.path.includes('products-extended')).path, `/api/v1/products-extended/${xs70}/`);
   assert.equal(first.stats.requests, 7);
   assert.equal(first.stats.discoveryDeferred, null);
-  assert.deepEqual(first.stats.added.sort(), [successor, 'REGAPP120'].sort());
+  assert.deepEqual(first.stats.added.sort(), [successor, 'REG120', 'REGAPP120'].sort());
+  assert.equal((await product('REG120')).details.is120vAc, true);
   assert.match((await product(xs70)).image_url, new RegExp(`${xs70}\\.png$`));
   assert.equal((await product(xs70)).details.localStockOnHand, 2);
   assert.ok((await product(xs70)).details.supplierObservedAt);
   assert.equal((await product(xs70)).details.supplierStockStatus, 'known');
-  for (const sku of ['SPM040000000', 'REG120', 'UNTRACKED-NEW']) assert.equal(await product(sku), undefined, `${sku} must not be published`);
+  for (const sku of ['SPM040000000', 'UNTRACKED-NEW']) assert.equal(await product(sku), undefined, `${sku} must not be published`);
   assert.equal((await product('MANUAL')).name, 'Manual name');
   assert.equal((await product('MANUAL')).price, '99.00');
   assert.equal((await product('MANUAL')).details.hidden, true);

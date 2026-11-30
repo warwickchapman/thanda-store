@@ -108,8 +108,8 @@ test('review summary and full page silence zero/unknown stock without hiding row
   assert.equal((await acknowledged.get(true)).body.attention,true);
 });
 
-const reviewProduct = { ...product, kind:'review', reason:'120V-only model: South African eligibility requires review.',
-  approvalReason:'120V-only model: South African eligibility requires review.',reviewBlocker:null,reviewAction:'price',zaStock:3,ignoredUntil:null };
+const reviewProduct = { ...product, kind:'review', reason:'Solar home system: South African eligibility requires review.',
+  approvalReason:'Solar home system: South African eligibility requires review.',reviewBlocker:null,reviewAction:'price',zaStock:3,ignoredUntil:null };
 test('review accepts server-derived new/price actions through the existing audited command and persists only confirmed approvals', async () => {
   for (const reviewAction of ['new','price']) {
     const row={...reviewProduct,reviewAction,itemId:reviewAction==='new'?null:product.itemId};
@@ -276,6 +276,7 @@ const createBatch = rows => ({ action: 'apply-create-batch', fingerprints: rows.
 for (const company of ['thanda-solar', 'sensible-solar']) {
   test(`${company}: create 50 products through one audited Hub command with exact reviewed definitions`, async () => {
     const rows = newProducts(50, company);
+    rows[0].name = 'Victron *120V* Blue Smart charger';
     const h = harness({ rows });
     const result = await h.post(createBatch(rows));
     assert.equal(result.status, 200);
@@ -291,6 +292,7 @@ for (const company of ['thanda-solar', 'sensible-solar']) {
     for (let i = 0; i < sent.length; i++) {
       assert.equal(sent[i].action, 'new');
       assert.equal(sent[i].code, rows[i].sku);
+      assert.equal(sent[i].name, rows[i].name);
       assert.equal(sent[i].cost, rows[i].cost);
       assert.equal(sent[i].list, rows[i].list);
       assert.equal(sent[i].observedAt, rows[i].observedAt);
@@ -304,6 +306,7 @@ for (const company of ['thanda-solar', 'sensible-solar']) {
 
 test('Add to Xero submits one new product through the existing single-item command', async () => {
   const rows = newProducts(1);
+  rows[0].name = 'Victron *120V* Blue Smart charger';
   const h = harness({ rows });
   const result = await h.post({ action: 'apply', fingerprint: rows[0].fingerprint });
   assert.equal(result.status, 200);
@@ -311,6 +314,7 @@ test('Add to Xero submits one new product through the existing single-item comma
   assert.equal(h.stockRequests.length, 1);
   assert.equal(h.calls[0].path, 'commands/victron-items');
   assert.equal(h.calls[0].payload.action, 'new');
+  assert.equal(h.calls[0].payload.name, rows[0].name);
 });
 
 test('only confirmed Thanda creations queue stock import; audit records confirmation time separately', async () => {

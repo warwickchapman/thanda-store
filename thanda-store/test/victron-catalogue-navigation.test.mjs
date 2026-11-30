@@ -68,7 +68,7 @@ async function mount(rows, search, refreshedRows = rows) {
   return { get tree() { return render(); }, calls };
 }
 const row = (company, sku, fields = {}) => ({ company, sku, fingerprint: `${company}:${sku}`, name: sku,
-  kind: 'review', zaStock: 0, reason: '120V-only model: South African eligibility requires review.',
+  kind: 'review', zaStock: 0, reason: 'Solar home system: South African eligibility requires review.',
   replaces: [], replacedBy: [], ...fields });
 
 test('Data health opens uncounted exact Thanda review rows without retail/family substitutions or commands', async () => {

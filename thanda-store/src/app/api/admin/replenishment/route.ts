@@ -10,6 +10,7 @@ import {
 import { backorderQuantityAfterInbound } from "@/lib/victron-order-sync.mjs";
 import { getDataHealth } from "@/lib/data-freshness";
 import { supplierStockObservation } from "@/lib/data-freshness.mjs";
+import { isVictron120VOnly } from "@/lib/victron-voltage.mjs";
 import {
   REPLENISHMENT_POLICY,
   replenishmentFamilyStocks,
@@ -189,6 +190,29 @@ export async function GET() {
     ]);
     // Source observations are read locally. Viewing or reloading this report
     // makes no supplier or Xero request and never turns a missing input into 0.
+    // Voltage belongs to the literal basket SKU, not its replacement family.
+    // One bounded local read covers the saved basket and its R packaging aliases.
+    const cartCodes = [...new Set(provisional.rows.flatMap((row) => {
+      const article = victronStockSku(row.sku);
+      return [row.sku, article, `${article}R`];
+    }))];
+    const cartEvidence = cartCodes.length ? await pool.query<{ product: { sku: string } }>(`
+      SELECT product FROM victron_catalogue_evidence evidence
+      CROSS JOIN LATERAL jsonb_array_elements(evidence.products) product
+      WHERE evidence.id = true AND UPPER(product->>'sku') = ANY($1::text[])
+    `, [cartCodes]).catch((error: { code?: string }) => {
+      if (error.code === "42P01") return { rows: [] };
+      throw error;
+    }) : { rows: [] };
+    const supplierBySku = new Map(cartEvidence.rows.map(({ product }) => [product.sku.toUpperCase(), product]));
+    const storeBySku = new Map(products.rows.map((product) => [product.sku.toUpperCase(), product]));
+    const cart120V = new Set(provisional.rows.filter((row) => {
+      const article = victronStockSku(row.sku);
+      const alias = row.sku === article ? `${article}R` : article;
+      const product = supplierBySku.get(row.sku) || storeBySku.get(row.sku)
+        || supplierBySku.get(alias) || storeBySku.get(alias);
+      return product && isVictron120VOnly(product);
+    }).map((row) => row.sku));
     const sourceFor = (id: string) => dataHealth.sources.find((source) => source.id === id);
     const salesKnown = replenishmentSourceKnown(sourceFor("sales"));
     const ordersKnown = replenishmentSourceKnown(sourceFor("victron-orders"));
@@ -225,6 +249,7 @@ export async function GET() {
         backorder: number;
         backorderCoverage: number;
         provisional: number;
+        cart120VSkus: string[];
         reserved: number;
         acceptedQuoteLines: Array<{
           quoteId: string;
@@ -247,6 +272,7 @@ export async function GET() {
         backorder: 0,
         backorderCoverage: 0,
         provisional: 0,
+        cart120VSkus: [],
         reserved: 0,
         acceptedQuoteLines: [],
         minimumStock: 0,
@@ -292,8 +318,11 @@ export async function GET() {
       group.backorderCoverage += effectiveBackorder;
       inboundByOrderFamily.set(key, Math.max(0, inboundOverlap - backorder));
     }
-    for (const row of provisional.rows)
-      groupFor(row.sku).provisional += Number(row.quantity) || 0;
+    for (const row of provisional.rows) {
+      const group = groupFor(row.sku);
+      group.provisional += Number(row.quantity) || 0;
+      if (cart120V.has(row.sku)) group.cart120VSkus.push(row.sku);
+    }
     for (const row of acceptedQuotes.rows) {
       const group = groupFor(row.sku);
       const quantity = Number(row.quantity) || 0;
@@ -410,6 +439,7 @@ export async function GET() {
             inbound: ordersKnown ? group.inbound : null,
             backorder: ordersKnown ? group.backorder : null,
             provisional: group.provisional,
+            cart120VSkus: group.cart120VSkus,
             reserved: quotesKnown ? group.reserved : null,
             acceptedQuoteLines: group.acceptedQuoteLines,
             supplierStock,
@@ -458,6 +488,7 @@ export async function GET() {
           .map((row) => ({
             sku: row.sku,
             quantity: Number(row.quantity) || 0,
+            is120V: cart120V.has(row.sku),
           })),
       },
       acceptedQuotes: {

@@ -25,12 +25,13 @@ test('new approved ordinary E-Order SKUs appear without modifying a list; unappr
 
 test('panels remain excluded and regional advice requires the saved approval for Thanda', () => {
   const panel = product('SPM040303604');
-  const regional = product('BPC120001', { description: '120V charger' });
-  const products = [panel, regional];
+  const us = product('BPC120001', { description: '120V charger' });
+  const regional = product('SHS120001', { description: '120V solar home system' });
+  const products = [panel, us, regional];
   const input = context(products.map(row => row.sku));
-  assert.deepEqual(selectVictronSyncProducts(products, input).added, []);
-  assert.deepEqual(selectVictronSyncProducts(products, { ...input, decisions: [{ company: 'sensible-solar', sku: regional.sku, approvedReason: exclusion(regional) }] }).added, []);
-  assert.deepEqual(selectVictronSyncProducts(products, { ...input, decisions: [{ company: 'thanda-solar', sku: regional.sku, approvedReason: exclusion(regional) }] }).added, [regional.sku]);
+  assert.deepEqual(selectVictronSyncProducts(products, input).added, [us.sku]);
+  assert.deepEqual(selectVictronSyncProducts(products, { ...input, decisions: [{ company: 'sensible-solar', sku: regional.sku, approvedReason: exclusion(regional) }] }).added, [us.sku]);
+  assert.deepEqual(selectVictronSyncProducts(products, { ...input, decisions: [{ company: 'thanda-solar', sku: regional.sku, approvedReason: exclusion(regional) }] }).added, [us.sku, regional.sku]);
 });
 
 test('base and retail packaging cannot create duplicate Store articles', () => {
