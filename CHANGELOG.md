@@ -4,6 +4,8 @@ All notable production-facing changes are recorded here. This project does not y
 
 ## Unreleased
 
+- Victron selling-price batches now use the same confirmation panel as purchase-cost batches. Review keeps the checked rows in the price table and brings the confirmation button into view.
+
 - Catalogue review now compares Xero selling prices as well as purchase costs. Selling-price differences remain visible when the cost already matches, with the current Xero amount, catalogue list price and difference shown separately. Administrators can approve one correction or a batch of up to 50 for one company. The Hub changes only the selling amount, preserves live account/tax and stock fields, and confirms every result before reporting success; changed or uncertain items cannot be silently retried.
 
 - Added a direct **Retired items with zero stock** list to catalogue review. It requires confirmed retirement evidence, an exact Xero item and known zero tracked stock in the selected company; untracked, unknown, positive and stale balances remain held with clear reasons. Archival stays a manual Xero checklist, and a previous completion cannot hide stock that subsequently becomes positive or unknown.

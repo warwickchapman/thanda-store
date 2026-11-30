@@ -34,6 +34,7 @@ export default function VictronCatalogue() {
   const [limit, setLimit] = useState(50);
   const [selected, setSelected] = useState<string[]>([]);
   const [confirmBatch, setConfirmBatch] = useState(false);
+  const batchHeading = useRef<HTMLHeadingElement | null>(null);
   const [proposal, setProposal] = useState<Row | null>(null);
   const confirmationRef = useRef<HTMLElement | null>(null);
   const [linkedItem, setLinkedItem] = useState<{ company: string; sku: string } | null>(null);
@@ -70,6 +71,11 @@ export default function VictronCatalogue() {
   useEffect(() => {
     if (proposal) confirmationRef.current?.scrollIntoView({ block: 'nearest' });
   }, [proposal]);
+  useEffect(() => {
+    if (!confirmBatch) return;
+    batchHeading.current?.focus({ preventScroll: true });
+    batchHeading.current?.scrollIntoView({ block: 'start' });
+  }, [confirmBatch]);
   async function action(body: Record<string, unknown>) {
     if (actionPending.current) return;
     actionPending.current = true;
@@ -147,9 +153,11 @@ export default function VictronCatalogue() {
         : 'There is no pending proposal for this exact SKU in the saved comparison. Use Compare saved records to check the latest imported evidence. This does not confirm that the item is present in Xero.'}
     </p>}
     {supportsBatch && <div className="flex flex-wrap gap-3"><button className={button} disabled={busy || stale || Boolean(data?.error) || !selectableRows.length} onClick={() => { setSelected(selectableRows.slice(0,50).map(r => r.fingerprint)); setConfirmBatch(false); }}>Select first {Math.min(50,selectableRows.length)} matching {isNew ? 'products' : isSelling ? 'selling prices' : 'changes'}</button><button className={button} disabled={busy || !selected.length || stale || Boolean(data?.error)} onClick={() => { setConfirmBatch(true); setProposal(null); }}>Review {selected.length} selected {isNew ? 'additions' : isSelling ? 'selling prices' : 'updates'}</button><button className={button} disabled={busy} onClick={() => { setSelected([]); setConfirmBatch(false); }}>Clear selection</button></div>}
-    {confirmBatch && <section aria-label={isNew ? 'Confirm product additions' : isSelling ? 'Confirm selling price batch' : 'Confirm cost batch'} className="rounded border-2 border-sky-700 bg-white p-4"><h2 className="font-bold">Confirm {selected.length} {isNew ? 'product additions' : isSelling ? 'selling price updates' : 'cost updates'} for {company === 'thanda-solar' ? 'Thanda' : 'Sensible'}</h2><p className="my-3 text-sm">{isNew ? 'Add the selected products shown below at their displayed purchase costs and initial list selling prices, with no opening stock balance. Existing product codes are checked again before creating.' : isSelling ? 'Update the selected Xero selling prices to the catalogue list prices shown below. All prices exclude VAT. Prices are checked again before writing.' : 'Only the selected purchase costs shown below will change. Prices are checked again before writing.'} An uncertain result stops retries until reconciled.</p>
-      {isSelling && <><p className="mb-2 text-xs text-zinc-600 sm:hidden">Scroll the table sideways to see all columns.</p><div className="mb-4 overflow-x-auto"><table aria-label="Selected selling price updates" className="w-full min-w-[640px] text-left text-sm"><thead><tr className="border-b"><th className="p-2">Product</th><th className="p-2">Current Xero selling price</th><th className="p-2">Catalogue list price</th><th className="p-2">Difference</th></tr></thead><tbody>{selectedRows.map(r => <tr key={r.fingerprint} className="border-b"><td className="p-2"><b>{r.sku}</b><p>{r.name}</p></td><td className="p-2 whitespace-nowrap">{money(r.previous)}</td><td className="p-2 whitespace-nowrap">{money(r.proposed)}</td><td className="p-2 whitespace-nowrap">{r.previous != null && r.proposed != null ? money(r.proposed-r.previous) : 'Unknown'}</td></tr>)}</tbody></table></div></>}
-      <button className={button} disabled={busy || !selected.length || selectedRows.length !== selected.length || stale || Boolean(data?.error)} onClick={() => action({ action: isNew ? 'apply-create-batch' : isSelling ? 'apply-selling-batch' : 'apply-batch', fingerprints: selected, ...(isSelling ? { confirmed: true } : {}) })}>{busy ? (isNew ? 'Adding…' : 'Working…') : (isNew ? 'Add selected products to Xero' : isSelling ? 'Confirm selected selling price updates' : 'Confirm selected cost updates')}</button></section>}
+    {confirmBatch && <section aria-label={isNew ? 'Confirm product additions' : isSelling ? 'Confirm selling price batch' : 'Confirm cost batch'} className="rounded border-2 border-sky-700 bg-white p-4">
+      <h2 ref={batchHeading} tabIndex={-1} className="scroll-mt-24 font-bold">Confirm {selected.length} {isNew ? 'product additions' : isSelling ? 'selling price updates' : 'cost updates'} for {company === 'thanda-solar' ? 'Thanda' : 'Sensible'}</h2>
+      <p className="my-3 text-sm">{isNew ? 'Add the selected products at the displayed purchase costs and initial list selling prices, with no opening stock balance. Existing product codes are checked again before creating.' : isSelling ? 'Update the checked Xero selling prices to the catalogue list prices shown below. All prices exclude VAT. Prices are checked again before writing.' : 'Only the selected purchase costs shown below will change. Prices are checked again before writing.'} An uncertain result stops retries until reconciled.</p>
+      <button className={button} disabled={busy || !selected.length || selectedRows.length !== selected.length || stale || Boolean(data?.error)} onClick={() => action({ action: isNew ? 'apply-create-batch' : isSelling ? 'apply-selling-batch' : 'apply-batch', fingerprints: selected, ...(isSelling ? { confirmed: true } : {}) })}>{busy ? (isNew ? 'Adding…' : 'Working…') : (isNew ? 'Add selected products to Xero' : isSelling ? 'Confirm selected selling price updates' : 'Confirm selected cost updates')}</button>
+    </section>}
     {isNew && <p className="text-sm text-zinc-600">Add to Xero creates the product at the purchase cost and initial list selling price shown below, with no opening stock balance.</p>}
     {isSelling && <p className="rounded border border-sky-200 bg-sky-50 p-3 text-sm">Compare saved Xero selling prices with current catalogue list prices. Review an individual difference or select up to 50 selling prices for the selected Xero company.</p>}
     {isReview && <p className="text-sm text-zinc-600">Only products with confirmed ZA stock and no active ignore are counted and shown first. Others stay visible. Each daily or manual comparison checks saved stock and returns stocked products to review when their 90-day ignore expires. You can undo an ignore sooner.</p>}

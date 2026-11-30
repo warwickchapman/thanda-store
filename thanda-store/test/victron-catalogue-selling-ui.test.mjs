@@ -72,6 +72,8 @@ const row = (kind, fields = {}) => ({ company: 'thanda-solar', sku: 'PMP48230501
 const find = (view, predicate) => nodes(view.tree).find(predicate);
 const button = (view, label) => find(view, element => element.type === 'button' && text(element) === label);
 const field = (view, label) => find(view, element => element.props?.['aria-label'] === label);
+const checkedRows = view => nodes(view.tree).filter(element => element.type === 'tr'
+  && nodes(element).some(child => child.type === 'input' && child.props.checked));
 const bodyText = view => text(find(view, element => element.type === 'tbody'));
 const selectCategory = (view, kind) => field(view, 'Change type').props.onChange({ target: { value: kind } });
 
@@ -170,11 +172,11 @@ test('a selling batch confirms exact selected prices and never mixes company, co
   button(view, 'Review 2 selected selling prices').props.onClick();
   const confirmation = field(view, 'Confirm selling price batch');
   assert.match(text(confirmation), /Confirm 2 selling price updates for Thanda/);
-  const selected = field(view, 'Selected selling price updates');
-  assert.match(text(selected), /PMP482305010Original articleR 200.00R 250.00R 50.00/);
-  assert.match(text(selected), /PMP482305012Original articleR 0.00R 500.00R 500.00/);
-  assert.ok(!text(selected).includes('BLOCKED')); assert.ok(!text(selected).includes('OTHER-COMPANY'));
-  assert.ok(!text(selected).includes('R 120.00'));
+  const selected = text(checkedRows(view));
+  assert.match(selected, /PMP482305010.*R 200.00R 250.00R 50.00/);
+  assert.match(selected, /PMP482305012.*R 0.00R 500.00R 500.00/);
+  assert.ok(!selected.includes('BLOCKED')); assert.ok(!selected.includes('OTHER-COMPANY'));
+  assert.ok(!selected.includes('R 120.00'));
   assert.equal(view.calls.length, 1, 'Selection and review have no write side effects.');
   await button(view, 'Confirm selected selling price updates').props.onClick();
   assert.deepEqual(view.calls.find(call => call.method === 'POST').body, {
@@ -184,17 +186,26 @@ test('a selling batch confirms exact selected prices and never mixes company, co
   assert.ok(!field(view, 'Confirm selling price batch'));
 });
 
-test('selling selection is capped at 50 and company changes clear the reviewed batch', async () => {
-  const rows = Array.from({ length: 51 }, (_, index) => row('selling', { sku: `SKU${index}`, fingerprint: `selling-${index}` }));
-  const view = await mount(rows);
-  selectCategory(view, 'selling');
-  button(view, 'Select first 50 matching selling prices').props.onClick();
-  button(view, 'Review 50 selected selling prices').props.onClick();
-  assert.equal(nodes(field(view, 'Selected selling price updates')).filter(element => element.type === 'tbody')[0].props.children.length, 50);
-  field(view, 'Company').props.onChange({ target: { value: 'sensible-solar' } });
-  assert.ok(!field(view, 'Confirm selling price batch'));
-  assert.equal(button(view, 'Review 0 selected selling prices').props.disabled, true);
-  assert.equal(view.calls.length, 1);
+test('cost and selling price reviews use the compact batch confirmation and keep 50 rows checked', async () => {
+  for (const { kind, selection, review, region, confirm } of [
+    { kind: 'price', selection: 'changes', review: 'updates', region: 'Confirm cost batch', confirm: 'Confirm selected cost updates' },
+    { kind: 'selling', selection: 'selling prices', review: 'selling prices', region: 'Confirm selling price batch', confirm: 'Confirm selected selling price updates' },
+  ]) {
+    const rows = Array.from({ length: 51 }, (_, index) => row(kind, { sku: `SKU${index}`, fingerprint: `${kind}-${index}` }));
+    const view = await mount(rows);
+    selectCategory(view, kind);
+    button(view, `Select first 50 matching ${selection}`).props.onClick();
+    button(view, `Review 50 selected ${review}`).props.onClick();
+    const confirmation = nodes(field(view, region));
+    assert.ok(confirmation.some(element => element.type === 'button' && text(element) === confirm));
+    assert.equal(nodes(view.tree).filter(element => element.type === 'table').length, 1);
+    assert.equal(checkedRows(view).length, 50);
+    assert.equal(view.calls.length, 1, 'Review alone never sends a write.');
+    field(view, 'Company').props.onChange({ target: { value: 'sensible-solar' } });
+    assert.ok(!field(view, region));
+    assert.equal(button(view, `Review 0 selected ${review}`).props.disabled, true);
+    assert.equal(view.calls.length, 1);
+  }
 });
 
 test('duplicate clicks on one selling confirmation send only one command', async () => {

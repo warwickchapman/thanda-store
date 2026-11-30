@@ -110,8 +110,10 @@ parallel Victron creation preview, and existing audits are retained.
   Its purchase cost and initial selling price are shown before adding.
 - Select up to 50 cost changes, selling-price changes or new products in one company
   and confirm the batch. Additions, costs and selling prices are separate selections.
-  Selling-price confirmation lists every selected SKU and its exact before/after amounts. New-product
-  confirmation shows the initial cost, list selling price and zero opening balance.
+  **Review selected selling prices** opens the same confirmation panel as cost changes.
+  The selected rows stay checked in the comparison table below the confirmation button.
+  Confirm the batch to send the update to Xero. New-product confirmation shows the
+  initial cost, list selling price and zero opening balance.
   There is no automatic Xero writing in scheduled jobs.
 - Changed proposals are rejected before any Xero request, with the number of affected
   selections shown. The page clears rejected selections and reloads the saved comparison
