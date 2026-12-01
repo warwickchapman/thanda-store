@@ -2,8 +2,9 @@ import { createHash } from 'node:crypto';
 import { prices } from './victron-pricing.mjs';
 export { prices } from './victron-pricing.mjs';
 import { retirementReason } from './victron-catalogue-lifecycle.mjs';
-import { skuReplacementContext, stockSku as article } from './victron-sku-family.mjs';
+import { skuReplacementContext, stockSku as article, victronArticleSuccessions } from './victron-sku-family.mjs';
 import { isVictron120VOnly, victron120VDescription } from './victron-voltage.mjs';
+import { compareStoreVictronText, existingVictronXeroText, victronSupplierName, victronXeroCreationText } from './victron-product-text.mjs';
 
 export const companies = ['thanda-solar', 'sensible-solar'];
 const legacyVoltageAdvice = /^120V-only model: South African eligibility requires review\.\s*/;
@@ -108,10 +109,10 @@ export function reviewCatalogue({ catalogue, items, successions = [], history = 
       const decision = decisionBySku.get(`${company}:${sku}`);
       const alias = !item && items[company].find(p => article(p.Code) === article(sku));
       const ending = /available\s+until\s+stock\s+0/i.test(product.description || '');
-      const description = [product.description, product.product_data?.name]
-        .find(value => typeof value === 'string' && value.trim()) || sku;
-      // The existing Hub creation command uses this text for both Xero descriptions.
-      const name = isVictron120VOnly(product) ? victron120VDescription(description) : description;
+      const description = victronSupplierName(product) || sku;
+      const labelled = isVictron120VOnly(product) ? victron120VDescription(description) : description;
+      // Preview the same full text that the Hub puts in both Xero descriptions.
+      const name = item ? labelled : victronXeroCreationText(labelled);
       const base = { company, sku, name, ...relationships, observedAt,
         listSource: pricing.listSource ?? null, cost: pricing.cost ?? null, list: pricing.list ?? null, proposed: target ?? null,
         itemId: item?.ItemID ?? null, previous: item?.PurchaseDetails?.UnitPrice ?? null,
@@ -142,6 +143,7 @@ export function reviewCatalogue({ catalogue, items, successions = [], history = 
       if (item && kind !== 'archive') {
         const previous = sellingPrice(item);
         const proposed = pricing.list ?? null;
+        if (previous !== null && proposed !== null && Math.round(previous * 100) === Math.round(proposed * 100)) continue;
         const identity = typeof item.ItemID === 'string' && item.ItemID.trim();
         const sellingBlocker = (excluded && !advisory ? excluded : null) || pricing.error
           || (advisory && decision?.approvedReason !== advisory ? advisory : null)
@@ -149,11 +151,9 @@ export function reviewCatalogue({ catalogue, items, successions = [], history = 
           || (item.IsSold === false ? 'Selling is disabled in Xero; review manually.'
             : item.IsSold !== true ? 'Xero selling status is unknown; verify it before changing the selling price.' : null)
           || (previous === null ? 'The current Xero selling price is unavailable or invalid; review it before proceeding.' : null);
-        if (sellingBlocker || Math.round(previous * 100) !== Math.round(proposed * 100)) {
-          const row = { ...base, ...reviewFields(), kind: 'selling', previous, proposed,
-            expectedSalesPrice: previous, reason: sellingBlocker, reviewBlocker: sellingBlocker };
-          rows.push({ ...row, fingerprint: fingerprint(comparison(row)) });
-        }
+        const row = { ...base, ...reviewFields(), kind: 'selling', previous, proposed,
+          expectedSalesPrice: previous, reason: sellingBlocker, reviewBlocker: sellingBlocker };
+        rows.push({ ...row, fingerprint: fingerprint(comparison(row)) });
       }
     }
     // Literal SKU prices must not migrate to a successor. Relationships are context,
@@ -173,6 +173,38 @@ export function reviewCatalogue({ catalogue, items, successions = [], history = 
   return rows.sort((a,b) => a.company.localeCompare(b.company)
     || Number(b.kind === 'review' && needsAttention(b)) - Number(a.kind === 'review' && needsAttention(a))
     || a.sku.localeCompare(b.sku));
+}
+
+export function reviewVictronProductText({ catalogue, storeProducts, items, successions, observedAt }) {
+  // Text belongs to the literal article. Use replacement history for display
+  // context, while keeping both the predecessor and retail packaging distinct.
+  const source = new Map(catalogue.map(product => [product.sku.toUpperCase(), product]));
+  const store = new Map(storeProducts.map(product => [product.sku.toUpperCase(), product]));
+  const knownVictron = new Set([...source.keys(), ...store.keys(), ...victronArticleSuccessions(successions)
+    .flatMap(({ predecessor_sku, successor_sku }) => [predecessor_sku.toUpperCase(), successor_sku.toUpperCase()])]);
+  function row(sku, name, company, kind, fields) {
+    const result = { sku, name, company, kind, observedAt, ...skuReplacementContext(successions, sku), ...fields };
+    return { ...result, fingerprint: fingerprint(comparison(result)) };
+  }
+  const storeRows = [];
+  for (const [sku, listing] of store) {
+    const product = source.get(sku);
+    if (!product) continue;
+    const fields = compareStoreVictronText(product, listing);
+    if (fields.storeNameChange || fields.storeDescriptionChange) {
+      storeRows.push(row(sku, listing.name, 'store', 'store-text', fields));
+    }
+  }
+  const xeroRows = [];
+  for (const company of companies) for (const item of items[company]) {
+    const sku = item.Code;
+    if (typeof sku !== 'string' || !knownVictron.has(sku.toUpperCase())) continue;
+    const fields = existingVictronXeroText(item);
+    if (fields.xeroSalesDescription || fields.xeroPurchaseDescription || fields.reason) {
+      xeroRows.push(row(sku, item.Name || sku, company, 'xero-description', fields));
+    }
+  }
+  return [...storeRows, ...xeroRows].sort((a, b) => a.sku.localeCompare(b.sku));
 }
 
 export async function ensureReviewSchema(db) {

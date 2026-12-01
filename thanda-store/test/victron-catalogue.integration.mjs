@@ -2,11 +2,13 @@ import assert from 'node:assert/strict';
 import pg from 'pg';
 import { saveCatalogueEvidence, recordReviewDecision, readReviewDecisions, needsAttention } from '../src/lib/victron-catalogue-review.mjs';
 import { refreshReview } from '../src/lib/victron-catalogue-service.mjs';
+import { prepareVictronDescriptionCsv } from '../src/lib/victron-xero-description-csv.mjs';
 if (!process.env.DATABASE_URL?.endsWith('/victron_review_test')) throw new Error('Requires isolated victron_review_test database');
 const pool = new pg.Pool({connectionString:process.env.DATABASE_URL});
 try {
-  await pool.query('DROP TABLE IF EXISTS victron_catalogue_evidence,victron_catalogue_review,victron_catalogue_events,victron_sku_successions');
+  await pool.query('DROP TABLE IF EXISTS products,victron_catalogue_evidence,victron_catalogue_review,victron_catalogue_events,victron_sku_successions');
   await pool.query('CREATE TABLE victron_sku_successions(predecessor_sku text,successor_sku text)');
+  await pool.query('CREATE TABLE products(supplier text, sku text, name text, details jsonb)');
   await pool.query("INSERT INTO victron_sku_successions VALUES('PMP482305010','PMP482305012')");
   const observedAt=new Date().toISOString();
   const product={sku:'PMP482305012',description:'Victron MultiPlus',currency:'ZAR',price:525,enduser_price_zar:{price:1000}};
@@ -74,5 +76,24 @@ try {
   await refreshReview(pool,request);
   state=(await pool.query('SELECT * FROM victron_catalogue_review')).rows[0];
   assert.equal(state.rows.find(row=>row.company==='thanda-solar').reviewAction,null,'accepted regional advice does not waive malformed prices');
+  await saveCatalogueEvidence(pool,[product],observedAt);
+  await pool.query("INSERT INTO products VALUES('victron',$1,'MultiPlus former name','{}'),('other',$1,'Wrong supplier','{}')",[product.sku]);
+  await refreshReview(pool,async company=>Response.json({
+    Items: company === 'thanda-solar' ? [{ Code: product.sku, Name: 'Existing Xero name', Description: 'Sales text', IsSold: true }] : [],
+    _hub: { complete: true, company, snapshot: '2', observed_at: observedAt },
+  }));
+  state=(await pool.query('SELECT * FROM victron_catalogue_review')).rows[0];
+  const storeText=state.rows.find(row=>row.kind==='store-text');
+  assert.equal(storeText.storeNameChange.store,'MultiPlus former name');
+  assert.equal(storeText.storeNameChange.supplier,product.description);
+  const xeroText=state.rows.find(row=>row.kind==='xero-description');
+  assert.equal(xeroText.company,'thanda-solar');
+  assert.equal(xeroText.xeroObservedAt,observedAt);
+  assert.equal(xeroText.xeroSalesDescription.proposed,'Victron Sales text');
+  const exportCsv = 'ItemCode,ItemName,PurchasesDescription,PurchasesUnitPrice,PurchasesAccount,PurchasesTaxRate,SalesDescription,SalesUnitPrice,SalesAccount,SalesTaxRate,InventoryAssetAccount,CostofGoodsSoldAccount\n'
+    + `${product.sku},Existing Xero name,,,,,Sales text,,,,,\n`;
+  const prepared = prepareVictronDescriptionCsv(exportCsv, [xeroText]);
+  assert.equal(prepared.updated, 1);
+  assert.match(prepared.csv, /Victron Sales text/);
   console.log('Store integration passed: snapshots, recovery, stock-return alerts, scoped 90-day ignores, undo and advisory acceptance.');
 } finally { await pool.end(); }

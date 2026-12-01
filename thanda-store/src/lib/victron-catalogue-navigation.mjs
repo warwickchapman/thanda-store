@@ -9,7 +9,7 @@ export function linkedCatalogueItem(search, rows) {
     || (sku && !/^[A-Z0-9-]{1,30}$/.test(sku))
     || (requestedKind && !['price', 'selling', 'new', 'review', 'archive'].includes(requestedKind))) return null;
   if (!sku && !requestedKind) return null;
-  const matching = rows.filter(row => row.company === company && row.sku === sku);
+  const matching = rows.filter(row => row.company === company && row.sku === sku && row.kind !== 'xero-description');
   const row = matching.find(row => row.kind === requestedKind) || matching[0];
   return { company, sku, kind: row?.kind || requestedKind || 'review' };
 }

@@ -1,12 +1,59 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { prices, exclusion, reviewCatalogue, advanceHistory, changeSignature, zaWarehouseStock, needsAttention, catalogueCounts, archiveCompletionRecorded, readReviewDecisions } from '../src/lib/victron-catalogue-review.mjs';
+import { prices, exclusion, reviewCatalogue, reviewVictronProductText, advanceHistory, changeSignature, zaWarehouseStock, needsAttention, catalogueCounts, archiveCompletionRecorded, readReviewDecisions } from '../src/lib/victron-catalogue-review.mjs';
 import { readItems } from '../src/lib/victron-catalogue-service.mjs';
 import { isVictron120VOnly, victron120VDescription } from '../src/lib/victron-voltage.mjs';
 const now = Date.now(), observedAt = new Date(now).toISOString();
 const p = { sku:'PMP482305012', description:'MultiPlus II', currency:'ZAR', price:525, enduser_price_zar:{price:1000}, price_break_price:400 };
 const items = {'thanda-solar':[], 'sensible-solar':[]};
 const run = options => reviewCatalogue({catalogue:[p], items, observedAt, now, ...options});
+test('new item previews show the formatted Xero descriptions', () => {
+  const product = { ...p, sku: 'SPR10098', description: 'Victron victron Controller <HQ2440 and >HQ2400' };
+  const rows = run({ catalogue: [product] });
+  assert.equal(rows.length, 2);
+  assert.ok(rows.every(row => row.name === 'Victron Controller before HQ2440 and after HQ2400'));
+});
+
+test('Store text checks distinguish current differences from changes already synced', () => {
+  const catalogue = [{ ...p, description: 'Victron MultiPlus II <HQ2440', product_data: { description: 'Supplier specification' } }];
+  const successions = [{ predecessor_sku: 'PMP482305010', successor_sku: p.sku }];
+  const listing = { sku: p.sku, name: 'Victron *120V* MultiPlus II before HQ2440',
+    details: { description: 'Store specification', victronNameChange: {
+      previous: 'MultiPlus I', current: 'MultiPlus II <HQ2440', observedAt,
+    } } };
+  const otherListings = [{ sku: 'PMP482305010', name: 'Predecessor' }, { sku: p.sku + 'R', name: 'Retail packaging' }];
+  const review = storeProducts => reviewVictronProductText({ catalogue, storeProducts, items, successions, observedAt });
+  const rows = review([listing, ...otherListings]);
+  assert.equal(rows.length, 1);
+  const [row] = rows;
+  assert.equal(row.kind, 'store-text');
+  assert.deepEqual(row.replaces, ['PMP482305010']);
+  assert.deepEqual(row.storeNameChange, { supplier: 'MultiPlus II <HQ2440', store: 'MultiPlus I', syncedAt: observedAt });
+  assert.deepEqual(row.storeDescriptionChange, { supplier: 'Supplier specification', store: 'Store specification', syncedAt: null });
+  assert.deepEqual(review([{ ...listing, details: { description: 'Victron Supplier specification' } }]), []);
+  assert.equal(review([{ ...listing, name: 'Edited name' }])[0].storeNameChange.syncedAt, null);
+});
+
+test('Xero prefix review preserves separate descriptions and matches exact Victron SKUs by company', () => {
+  const entry = { Code: p.sku, IsSold: true, IsPurchased: true, Description: 'MultiPlus sales wording',
+    PurchaseDescription: 'Victron Existing purchase wording' };
+  const rows = reviewVictronProductText({ catalogue: [p], storeProducts: [], successions: [], observedAt,
+    items: { 'thanda-solar': [entry, { ...entry, Code: p.sku + 'R' }, { ...entry, Code: 'ADAPTER01', Name: 'Compatible with Victron' }],
+      'sensible-solar': [{ ...entry, IsSold: false, PurchaseDescription: 'Custom purchase wording' }] } });
+  assert.equal(rows.length, 2);
+  assert.ok(rows.every(row => row.kind === 'xero-description' && row.sku === p.sku && !needsAttention(row)));
+  assert.deepEqual(rows[0].xeroSalesDescription, { current: 'MultiPlus sales wording', proposed: 'Victron MultiPlus sales wording' });
+  assert.equal(rows[0].xeroPurchaseDescription, null);
+  assert.equal(rows[1].xeroSalesDescription, null);
+  assert.equal(rows[1].xeroPurchaseDescription.proposed, 'Victron Custom purchase wording');
+
+  const predecessor = 'PMP482305010';
+  const historical = reviewVictronProductText({ catalogue: [p], storeProducts: [],
+    successions: [{ predecessor_sku: predecessor, successor_sku: p.sku }], observedAt,
+    items: { ...items, 'thanda-solar': [{ ...entry, Code: predecessor }, { ...entry, Code: predecessor + 'R' }] } });
+  assert.deepEqual(historical.map(row => row.sku), [predecessor]);
+  assert.deepEqual(historical[0].replacedBy, [p.sku]);
+});
 test('company cost policies use supplier prices, not quantity breaks; explicit list takes precedence', () => {
   assert.deepEqual(prices(p), {cost:525,list:1000,sensible:600,listSource:'eorder'});
   assert.equal(prices({...p,price:450}).sensible,600);
@@ -37,7 +84,7 @@ test('120V-only models follow normal creation with a labelled description', () =
   assert.equal(isVictron120VOnly('Charger 120V/230VAC'), false);
   assert.equal(isVictron120VOnly('Charger 120–240 V AC'), false);
   assert.equal(isVictron120VOnly('Controller 120 V DC'), false);
-  assert.equal(run({ catalogue: [{ ...product, description: 'Dual-voltage charger 120V/230V' }] })[0].name, 'Dual-voltage charger 120V/230V');
+  assert.equal(run({ catalogue: [{ ...product, description: 'Dual-voltage charger 120V/230V' }] })[0].name, 'Victron Dual-voltage charger 120V/230V');
 });
 
 test('ZA warehouse evidence preserves unknown and never borrows generic or overseas stock', () => {
@@ -356,6 +403,21 @@ test('selling comparisons show increases, decreases and known zero independently
   }
   const existing = { ...items, 'thanda-solar': [soldItem('thanda-solar')] };
   assert.deepEqual(sellingRows({ items: existing }), []);
+});
+
+test('matching selling prices stay out of the price queue even when eligibility is under review', () => {
+  const catalogue = [advisoryProduct];
+  const companyRows = previous => run({ catalogue, items: { ...items, 'thanda-solar': [soldItem('thanda-solar', p.sku, 525, previous)] } })
+    .filter(row => row.company === 'thanda-solar');
+  const matching = companyRows(1000);
+  assert.deepEqual(matching.map(row => row.kind), ['review']);
+  assert.match(matching[0].reason, /Solar home system/);
+  assert.equal(catalogueCounts(matching)['thanda-solar'].selling, 0);
+
+  const difference = companyRows(999.99).find(row => row.kind === 'selling');
+  assert.equal(difference.previous, 999.99);
+  assert.equal(difference.proposed, 1000);
+  assert.match(difference.reviewBlocker, /Solar home system/);
 });
 
 test('selling comparison rejects unknown configuration without inferring zero or enabling sales', () => {

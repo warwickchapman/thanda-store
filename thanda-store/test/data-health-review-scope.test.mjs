@@ -14,7 +14,7 @@ const compiled = ts.transpileModule(fs.readFileSync(new URL('../src/lib/data-fre
 const product = (sku, status, quantity, details = {}) => ({ supplier: 'victron', sku, name: sku, stock_on_hand: 0,
   details: { xeroStockStatus: status, localStockOnHand: quantity, xeroStockSyncedAt: new Date().toISOString(), supplierObservedAt: new Date().toISOString(), ...details } });
 
-async function healthFor({ products = [], scope, run = {}, includeInventoryScope = false, creations = [], extraRuns = [], catalogueReview = null, archives = [] }) {
+async function healthFor({ products = [], scope, run = {}, includeInventoryScope = false, creations = [], extraRuns = [], catalogueReview = null, archives = [], renogySuccessions = [] }) {
   const queries = [];
   const now = new Date().toISOString();
   const modules = {
@@ -25,6 +25,7 @@ async function healthFor({ products = [], scope, run = {}, includeInventoryScope
         : query.includes('FROM victron_catalogue_events e') ? creations
         : query.includes('FROM victron_catalogue_review WHERE') ? catalogueReview ? [catalogueReview] : []
         : query.includes("action='archive-reviewed'") ? archives
+        : query.includes('FROM renogy_sku_successions') ? renogySuccessions
         : query.includes('victron_order_sync_state') ? [{ last_successful_sync_at: now }] : [] };
     } },
     './data-freshness.mjs': freshness,
@@ -50,6 +51,57 @@ async function healthFor({ products = [], scope, run = {}, includeInventoryScope
   return health;
 }
 const scopeFor = (stockProducts, catalogueOnly = []) => ({ stockProducts, catalogueOnly, articles: new Map(), complete: true, reason: null, observedAt: new Date().toISOString() });
+
+test('Data health exposes canonical Renogy successor context for local enquiry drafting', async () => {
+  const removed = { ...product('RBT12100LFP-M-G1-SA', 'missing', null,
+    { cataloguePresent: false, catalogueObservedAt: new Date().toISOString() }), supplier: 'renogy' };
+  const health = await healthFor({ products: [removed], scope: scopeFor([]),
+    renogySuccessions: [{ supplier: 'renogy', predecessor_sku: removed.sku, successor_sku: 'RBT12100LFP-M-G2-SA' }] });
+  const renogy = health.sources.find(source => source.id === 'renogy');
+  assert.equal(renogy.lifecycleCount, 1);
+  assert.equal(renogy.actionableIssueCount, 0, 'a supplier question is not an unknown stock-data fault');
+  assert.equal(renogy.supplierConfirmationCount, 0, 'do not ask staff to record the same replacement again');
+  assert.deepEqual(Array.from(renogy.lifecycleItems[0].replacedBy), ['RBT12100LFP-M-G2-SA']);
+  assert.equal(removed.details.localStockOnHand, null, 'supplier context does not manufacture owned stock');
+});
+
+test('a saved Renogy replacement decision clears the lifecycle task while current availability remains separate', async () => {
+  const old = { ...product('REN-OLD', 'missing', null,
+    { cataloguePresent: false, catalogueObservedAt: new Date().toISOString() }), supplier: 'renogy' };
+  const current = { ...product('REN-NEW', 'missing', null,
+    { cataloguePresent: true, catalogueObservedAt: new Date().toISOString() }), supplier: 'renogy' };
+  const options = { products: [old, current], scope: scopeFor([]) };
+  const before = await healthFor(options);
+  assert.equal(before.sources.find(source => source.id === 'renogy').supplierConfirmationCount, 1);
+  const after = await healthFor({ ...options,
+    renogySuccessions: [{ supplier: 'renogy', predecessor_sku: old.sku, successor_sku: current.sku }] });
+  const renogy = after.sources.find(source => source.id === 'renogy');
+  assert.equal(renogy.supplierConfirmationCount, 0);
+  assert.equal(renogy.lifecycleCount, 1, 'retained history stays as background information');
+  assert.equal(renogy.lifecycleItems[0].reviewStatus, 'replacement-recorded');
+});
+
+test('recorded supplier replies clear the task immediately and temporary replies return after ninety days', async () => {
+  const now = Date.now();
+  const episode = new Date(now - 100 * 86_400_000).toISOString();
+  const reply = daysAgo => {
+    const reviewedAt = new Date(now - daysAgo * 86_400_000).toISOString();
+    return { decision: 'temporary', note: 'Supplier confirmed a temporary shortage by email.',
+      reviewedBy: 'admin', reviewedAt, reviewUntil: new Date(Date.parse(reviewedAt) + 90 * 86_400_000).toISOString(), episode };
+  };
+  const removed = { ...product('REN-REVIEWED', 'missing', null, { cataloguePresent: false,
+    catalogueAbsentSince: episode, catalogueObservedAt: new Date().toISOString(), supplierCatalogueReview: reply(1) }), supplier: 'renogy' };
+  const health = async row => (await healthFor({ products: [row], scope: scopeFor([]) })).sources.find(source => source.id === 'renogy');
+  const reviewed = await health(removed);
+  assert.equal(reviewed.supplierConfirmationCount, 0);
+  assert.equal(reviewed.lifecycleItems[0].reviewStatus, 'supplier-reply-recorded');
+  const expired = await health({ ...removed, details: { ...removed.details, supplierCatalogueReview: reply(91) } });
+  assert.equal(expired.supplierConfirmationCount, 1);
+  assert.equal(expired.lifecycleItems[0].reviewStatus, 'supplier-confirmation');
+  const undone = { ...removed, details: { ...removed.details } }; delete undone.details.supplierCatalogueReview;
+  assert.equal((await health(undone)).supplierConfirmationCount, 1);
+  assert.equal(removed.details.localStockOnHand, null, 'recording a reply never supplies an owned quantity');
+});
 
 test('expected catalogue omissions are informational; required stock remains diagnostic with no duplicate Victron worklist', async () => {
   const candidates = [product('PIN121250500', 'missing', null), product('SPM040303604', 'missing', null)];
@@ -134,7 +186,7 @@ test('eleven retained supplier removals mirror five canonical Xero archive decis
     cataloguePresent: false, catalogueObservedAt: now,
   }));
   const rows = products.slice(0, 5).map(row => ({ company: 'thanda-solar', sku: row.sku, kind: 'archive',
-    eligibleForArchiveReview: true, stockTracked: true, stock: 0, itemId: `item-${row.sku}` }));
+    eligibleForArchiveReview: true, stockTracked: true, stock: 0, itemId: `xero-${row.sku}` }));
   const history = Object.fromEntries(rows.map(row => [row.sku, { absentSince: '2026-09-27' }]));
   const catalogueReview = { checked_at: now, observed_at: now, rows, history };
   const options = { products, scope: scopeFor(products), catalogueReview,

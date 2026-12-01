@@ -4,9 +4,11 @@ All notable production-facing changes are recorded here. This project does not y
 
 ## Unreleased
 
+- Victron catalogue review now shows differences between saved E-Order and Store names and descriptions, including the previous Store text after a supplier update has synced. New Xero descriptions start with `Victron` and spell out `<` as “before” and `>` as “after”. Existing descriptions can be reviewed and prepared as a company-specific Xero update CSV that accepts both Xero spellings of the cost-of-goods-sold heading.
+
 - Victron 120V-only models use the normal catalogue review flow. New Xero descriptions begin with `Victron *120V*`. Replenishment marks 120V products in the uploaded E-Order cart with a US flag, voltage label and pink row highlight.
 
-- Victron selling-price batches now use the same confirmation panel as purchase-cost batches. Review keeps the checked rows in the price table and brings the confirmation button into view.
+- Victron selling-price reviews open in place. Batch review uses the same confirmation flow as purchase costs and keeps the selected rows checked. Matching prices are omitted, and blocked differences show why they cannot be selected.
 
 - Catalogue review now compares Xero selling prices as well as purchase costs. Selling-price differences remain visible when the cost already matches, with the current Xero amount, catalogue list price and difference shown separately. Administrators can approve one correction or a batch of up to 50 for one company. The Hub changes only the selling amount, preserves live account/tax and stock fields, and confirms every result before reporting success; changed or uncertain items cannot be silently retried.
 
@@ -39,6 +41,16 @@ All notable production-facing changes are recorded here. This project does not y
 - Extended the existing notification worker to process website enquiries within its shared 20-call and 45-second limits, reserving four calls per run for the new staff outbox. Delivery, retry expiry and provider cooldown remain visible, with no new timer or credential. Public browsing and enquiries make no supplier, Hub or Xero calls.
 
 - Enertec product badges, stock text, product details and availability filters now say **Generally available in 1–2 days**, giving a compact expected lead time. This wording update retains existing stock quantities, prices, ordering checks and private preview access.
+
+- Completed Data health's task view: archive checks lead the summary, successful stock updates are stated separately, and supplier-removal totals remain under details. Each pending Victron product opens its exact archive proposal; the full company archive list is labelled separately. Renogy distinguishes outstanding supplier decisions from recorded replacements and supplier replies, offers an enquiry for each unresolved SKU, and opens the existing replacement editor with the previous SKU filled in. Returning to Data health rechecks saved records without provider polling.
+
+- Added **Record supplier reply** and undo for absent Renogy articles. A required note records temporary unavailability or confirmed discontinuation. Temporary replies return for review after 90 days; a supplier reappearance ends the absence episode so a later removal needs a fresh decision. Existing replacement links remain recorded when supplier availability becomes stale. Replies preserve stock, prices, listings and Xero records, and survive ordinary supplier updates. All new actions use local data only.
+
+- Replaced Data health's ambiguous source count with named tasks: Victron archive checks, Renogy supplier confirmations, and any actual stock-data or import problems. Supplier-removal totals now sit in the update details instead of appearing as additional work. Archive buttons open Thanda's Archive candidates directly; catalogue review also shows a separate archive-count button when cost changes and other active totals are zero. Inventory planning's Data health panel has a right-aligned Review button.
+
+- Added a speech-bubble Draft enquiry action for Renogy articles missing from the supplier list. It prepares editable, copyable text asking about status, replacement SKUs and South African availability, including recorded replacement relationships for confirmation. It sends nothing and uses only saved data.
+
+- Documented the existing quiet watch for unavailable Victron solar panels. Retained supplier records do not require Xero creation or an archive task when no matching Xero item exists; a future positive ZA stock observation brings a listed panel back to Needs review. The Store and shared Hub's panel-write restrictions remain in place until South African supply is confirmed and the two services are changed together. Review navigation and enquiry drafting add no supplier/Xero calls or timers.
 
 - Data health now puts management actions ahead of technical diagnostics. It distinguishes imports that need attention, stock records for the bookkeeper, confirmed product additions waiting for their stock import, and products removed from a supplier catalogue. Thanda's own Xero stock and supplier ZA stock are explained separately; Sensible's balances are not added to Thanda's. Removed supplier articles no longer create permanent stock-update failure warnings. Waiting, pause deadlines and genuine missing/unknown balances remain visible.
 

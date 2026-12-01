@@ -1,9 +1,11 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { AdminMenu } from '@/components/admin/admin-menu';
+import { VictronTextComparison, type VictronTextChanges } from '@/components/admin/victron-text-comparison';
+import { VictronXeroDescriptionCsv } from '@/components/admin/victron-xero-description-csv';
 import { linkedCatalogueItem } from '@/lib/victron-catalogue-navigation.mjs';
 import { archiveReadiness, archiveReadyRows } from '@/lib/victron-archive-review.mjs';
-type Row = { fingerprint: string; company: string; sku: string; name: string; kind: string; reason?: string | null; previous?: number | null; proposed?: number | null; list?: number | null; listSource?: string; stock?: number | null; stockTracked?: boolean | null; itemId?: string | null; zaStock?: number | null; reviewAction?: 'new' | 'price' | 'keep' | null; approvalReason?: string | null; reviewBlocker?: string | null; ignoredUntil?: string | null; replaces: string[]; replacedBy: string[]; eligibleForArchiveReview?: boolean };
+type Row = VictronTextChanges & { fingerprint: string; company: string; sku: string; name: string; kind: string; reason?: string | null; previous?: number | null; proposed?: number | null; list?: number | null; listSource?: string; stock?: number | null; stockTracked?: boolean | null; itemId?: string | null; zaStock?: number | null; reviewAction?: 'new' | 'price' | 'keep' | null; approvalReason?: string | null; reviewBlocker?: string | null; ignoredUntil?: string | null; replaces: string[]; replacedBy: string[]; eligibleForArchiveReview?: boolean };
 type AuditEvent = { created_at: string; actor: string; action: string; company?: string; sku?: string; details: { note?: string; changes?: { sku: string; previous?: number; proposed?: number }[]; result?: { error?: string } } };
 type Counts = { price: number; selling: number; new: number; review: number; archive: number; total: number };
 type State = { overdue: boolean; attention: boolean; counts: Record<string, Counts>; rows: Row[]; error?: string; checked_at?: string; observed_at?: string; signature: string; acknowledged_signature?: string; events: AuditEvent[] };
@@ -12,6 +14,11 @@ const hasZaStock = (row: Row) => row.zaStock != null && row.zaStock > 0;
 const needsReview = (row: Row) => hasZaStock(row) && !row.ignoredUntil;
 const archiveLabels = { ready: 'Ready to archive in Xero', waiting: 'Waiting for supplier evidence', stock: 'Non-zero stock', unknown: 'Stock or item needs checking', stale: 'Refresh saved comparison' };
 const changeTypes = [['price','Cost changes'],['selling','Selling prices'],['new','New products'],['review','Needs review'],['archive','Archive candidates']] as const;
+const textChangeTypes = [['store-text', 'E-Order vs Store text'], ['xero-description', 'Xero description prefixes']] as const;
+function searchableText(row: Row) {
+  return [row.sku, row.name, row.storeNameChange?.supplier, row.storeNameChange?.store, row.storeDescriptionChange?.supplier,
+    row.storeDescriptionChange?.store, row.xeroSalesDescription?.current, row.xeroPurchaseDescription?.current].join(' ').toLowerCase();
+}
 const reviewDate = (value: string) => new Date(value).toLocaleDateString('en-ZA', { timeZone: 'Africa/Johannesburg' });
 const unknownOutcome = 'The result could not be confirmed. Do not repeat this action until the saved attempt has been reconciled with Xero.';
 async function readResponse(response: Response, fallback: string) {
@@ -34,7 +41,6 @@ export default function VictronCatalogue() {
   const [limit, setLimit] = useState(50);
   const [selected, setSelected] = useState<string[]>([]);
   const [confirmBatch, setConfirmBatch] = useState(false);
-  const batchHeading = useRef<HTMLHeadingElement | null>(null);
   const [proposal, setProposal] = useState<Row | null>(null);
   const confirmationRef = useRef<HTMLElement | null>(null);
   const [linkedItem, setLinkedItem] = useState<{ company: string; sku: string } | null>(null);
@@ -49,7 +55,7 @@ export default function VictronCatalogue() {
     if (!response.ok) throw new Error(payload.error || 'The comparison could not be loaded.');
     setData(payload);
     if (followLinkedCategory.current && linkedItem?.company === company && linkedItem.sku === query) {
-      const linkedRows = payload.rows.filter((row: Row) => row.company === company && row.sku === linkedItem.sku);
+      const linkedRows = payload.rows.filter((row: Row) => row.company === company && row.sku === linkedItem.sku && row.kind !== 'xero-description');
       setKind(linkedRows.find((row: Row) => row.kind === kind)?.kind || linkedRows[0]?.kind || 'review');
     }
   }
@@ -69,13 +75,8 @@ export default function VictronCatalogue() {
     return () => controller.abort();
   }, []);
   useEffect(() => {
-    if (proposal) confirmationRef.current?.scrollIntoView({ block: 'nearest' });
+    if (proposal?.kind === 'archive') confirmationRef.current?.scrollIntoView({ block: 'nearest' });
   }, [proposal]);
-  useEffect(() => {
-    if (!confirmBatch) return;
-    batchHeading.current?.focus({ preventScroll: true });
-    batchHeading.current?.scrollIntoView({ block: 'start' });
-  }, [confirmBatch]);
   async function action(body: Record<string, unknown>) {
     if (actionPending.current) return;
     actionPending.current = true;
@@ -110,14 +111,18 @@ export default function VictronCatalogue() {
   }
   const stale = data?.overdue ?? true;
   const companyRows = (data?.rows || []).filter(r => r.company === company);
+  const storeTextRows = (data?.rows || []).filter(r => r.kind === 'store-text');
+  const xeroTextRows = companyRows.filter(r => r.kind === 'xero-description');
+  const isStoreText = kind === 'store-text';
+  const isXeroText = kind === 'xero-description';
   const counts = data?.counts?.[company];
   const archiveContext = { overdue: stale, error: data?.error || null };
   const archiveState = (row: Row) => archiveReadiness(row, archiveContext);
   const readyArchives = archiveReadyRows(companyRows, archiveContext);
   const focusedSku = linkedItem?.company === company && linkedItem.sku === query ? linkedItem.sku : null;
-  const linkedRow = focusedSku ? companyRows.find(row => row.sku === focusedSku && row.kind === kind) || companyRows.find(row => row.sku === focusedSku) : null;
-  const rows = companyRows.filter(r => r.kind === kind && (kind !== 'archive' || archiveFilter === 'all' || archiveState(r).status === archiveFilter)
-    && (focusedSku ? r.sku === focusedSku : `${r.sku} ${r.name}`.toLowerCase().includes(query.toLowerCase())));
+  const linkedRow = focusedSku ? companyRows.find(row => row.sku === focusedSku && row.kind === kind) || companyRows.find(row => row.sku === focusedSku && row.kind !== 'xero-description') : null;
+  const rows = (isStoreText ? storeTextRows : companyRows).filter(r => r.kind === kind && (kind !== 'archive' || archiveFilter === 'all' || archiveState(r).status === archiveFilter)
+    && (focusedSku ? r.sku === focusedSku : searchableText(r).includes(query.trim().toLowerCase())));
   const isNew = kind === 'new';
   const isReview = kind === 'review';
   const isArchive = kind === 'archive';
@@ -129,18 +134,21 @@ export default function VictronCatalogue() {
   return <main className="min-h-screen bg-zinc-50 p-4 text-zinc-950"><div className="mx-auto max-w-6xl space-y-5">
     <header className="flex justify-between gap-3"><h1 className="text-2xl font-bold">Victron catalogue review</h1><AdminMenu /></header>
     <p className="text-sm">Purchase costs: Thanda uses E-Order cost; Sensible uses E-Order ZAR list less 40%. Proposed selling prices use catalogue list. All prices exclude VAT.</p>
-    <p className="text-sm text-zinc-600">Daily checks compare saved costs and selling prices. Choose each update to apply it to Xero. New items start at list selling price with no stock balance.</p>
+    <p className="text-sm text-zinc-600">Daily checks compare saved prices and product text. New Xero items start at list selling price with no stock balance.</p>
     <div className="flex flex-wrap gap-3"><button className={button} disabled={busy} onClick={() => action({ action: 'refresh' })}>Compare saved records</button></div>
     <p className="text-xs">Last check: {data?.checked_at ? new Date(data.checked_at).toLocaleString('en-ZA') : 'Not yet run'}. Supplier observation: {data?.observed_at ? new Date(data.observed_at).toLocaleString('en-ZA') : 'Unavailable'}.</p>
     {(error || data?.error || stale) && <p role="alert" className="rounded border border-amber-300 bg-amber-50 p-3">{error || data?.error || 'Daily check is overdue or has not run. Apply actions require fresh evidence.'}</p>}
     {message && <p role="status" className="rounded bg-green-50 p-3">{message}</p>}
     <div className="flex flex-wrap gap-3">
-      <select aria-label="Company" className={button} disabled={busy} value={company} onChange={e => { followLinkedCategory.current = false; setCompany(e.target.value); setArchiveFilter('all'); resetSelection(); }}><option value="thanda-solar">Thanda ({data?.counts?.['thanda-solar']?.total ?? '…'})</option><option value="sensible-solar">Sensible ({data?.counts?.['sensible-solar']?.total ?? '…'})</option></select>
-      <select aria-label="Change type" className={button} disabled={busy} value={kind} onChange={e => { followLinkedCategory.current = false; setKind(e.target.value); setArchiveFilter('all'); resetSelection(); }}>{changeTypes.map(([key,label]) => <option key={key} value={key}>{label} ({counts?.[key] ?? '…'})</option>)}</select>
+      {!isStoreText && <select aria-label="Company" className={button} disabled={busy} value={company} onChange={e => { followLinkedCategory.current = false; setCompany(e.target.value); setArchiveFilter('all'); resetSelection(); }}><option value="thanda-solar">Thanda ({data?.counts?.['thanda-solar']?.total ?? '…'})</option><option value="sensible-solar">Sensible ({data?.counts?.['sensible-solar']?.total ?? '…'})</option></select>}
+      <select aria-label="Change type" className={button} disabled={busy} value={kind} onChange={e => { followLinkedCategory.current = false; setKind(e.target.value); setArchiveFilter('all'); resetSelection(); }}>
+        {changeTypes.map(([key,label]) => <option key={key} value={key}>{label} ({counts?.[key] ?? '…'})</option>)}
+        {textChangeTypes.map(([key,label]) => <option key={key} value={key}>{label} ({data ? (key === 'store-text' ? storeTextRows.length : xeroTextRows.length) : '…'})</option>)}
+      </select>
       {isArchive && <select aria-label="Archive status" className={button} disabled={busy} value={archiveFilter} onChange={e => { followLinkedCategory.current = false; setArchiveFilter(e.target.value); resetSelection(); }}>{[['all','All pending checks'],...Object.entries(archiveLabels)].map(([key,label]) => <option key={key} value={key}>{label} ({companyRows.filter(r => r.kind === 'archive' && (key === 'all' || archiveState(r).status === key)).length})</option>)}</select>}
       <input aria-label="Find product" disabled={busy} className="rounded border px-3 py-2" placeholder="Find SKU or description" value={query} onChange={e => { followLinkedCategory.current = false; setQuery(e.target.value); resetSelection(); }} />
     </div>
-    {!isArchive && (counts?.archive ?? 0) > 0 && <div className="flex flex-wrap items-center justify-between gap-3 rounded border border-zinc-200 bg-white p-3 text-sm">
+    {!isArchive && !isStoreText && !isXeroText && (counts?.archive ?? 0) > 0 && <div className="flex flex-wrap items-center justify-between gap-3 rounded border border-zinc-200 bg-white p-3 text-sm">
       <p>Archive candidates are separate from the company total above.</p>
       <div className="flex flex-wrap gap-2">
         <button className={button} disabled={busy} onClick={() => { followLinkedCategory.current = false; setKind('archive'); setQuery(''); setLinkedItem(null); setArchiveFilter('all'); resetSelection(); }}>Review archive candidates ({counts?.archive})</button>
@@ -154,11 +162,11 @@ export default function VictronCatalogue() {
     </p>}
     {supportsBatch && <div className="flex flex-wrap gap-3"><button className={button} disabled={busy || stale || Boolean(data?.error) || !selectableRows.length} onClick={() => { setSelected(selectableRows.slice(0,50).map(r => r.fingerprint)); setConfirmBatch(false); }}>Select first {Math.min(50,selectableRows.length)} matching {isNew ? 'products' : isSelling ? 'selling prices' : 'changes'}</button><button className={button} disabled={busy || !selected.length || stale || Boolean(data?.error)} onClick={() => { setConfirmBatch(true); setProposal(null); }}>Review {selected.length} selected {isNew ? 'additions' : isSelling ? 'selling prices' : 'updates'}</button><button className={button} disabled={busy} onClick={() => { setSelected([]); setConfirmBatch(false); }}>Clear selection</button></div>}
     {confirmBatch && <section aria-label={isNew ? 'Confirm product additions' : isSelling ? 'Confirm selling price batch' : 'Confirm cost batch'} className="rounded border-2 border-sky-700 bg-white p-4">
-      <h2 ref={batchHeading} tabIndex={-1} className="scroll-mt-24 font-bold">Confirm {selected.length} {isNew ? 'product additions' : isSelling ? 'selling price updates' : 'cost updates'} for {company === 'thanda-solar' ? 'Thanda' : 'Sensible'}</h2>
+      <h2 className="font-bold">Confirm {selected.length} {isNew ? 'product additions' : isSelling ? 'selling price updates' : 'cost updates'} for {company === 'thanda-solar' ? 'Thanda' : 'Sensible'}</h2>
       <p className="my-3 text-sm">{isNew ? 'Add the selected products at the displayed purchase costs and initial list selling prices, with no opening stock balance. Existing product codes are checked again before creating.' : isSelling ? 'Update the checked Xero selling prices to the catalogue list prices shown below. All prices exclude VAT. Prices are checked again before writing.' : 'Only the selected purchase costs shown below will change. Prices are checked again before writing.'} An uncertain result stops retries until reconciled.</p>
       <button className={button} disabled={busy || !selected.length || selectedRows.length !== selected.length || stale || Boolean(data?.error)} onClick={() => action({ action: isNew ? 'apply-create-batch' : isSelling ? 'apply-selling-batch' : 'apply-batch', fingerprints: selected, ...(isSelling ? { confirmed: true } : {}) })}>{busy ? (isNew ? 'Adding…' : 'Working…') : (isNew ? 'Add selected products to Xero' : isSelling ? 'Confirm selected selling price updates' : 'Confirm selected cost updates')}</button>
     </section>}
-    {isNew && <p className="text-sm text-zinc-600">Add to Xero creates the product at the purchase cost and initial list selling price shown below, with no opening stock balance.</p>}
+    {isNew && <p className="text-sm text-zinc-600">Add to Xero uses the description shown below for sales and purchases, with the displayed prices and no opening stock balance.</p>}
     {isSelling && <p className="rounded border border-sky-200 bg-sky-50 p-3 text-sm">Compare saved Xero selling prices with current catalogue list prices. Review an individual difference or select up to 50 selling prices for the selected Xero company.</p>}
     {isReview && <p className="text-sm text-zinc-600">Only products with confirmed ZA stock and no active ignore are counted and shown first. Others stay visible. Each daily or manual comparison checks saved stock and returns stocked products to review when their 90-day ignore expires. You can undo an ignore sooner.</p>}
     {isArchive && <>
@@ -171,8 +179,12 @@ export default function VictronCatalogue() {
         <li>Complete the archive in Xero, then use Record completed archive. This button saves your confirmation; it does not verify the archive in Xero.</li>
       </ul></details>
     </>}
-    {(isSelling || isArchive) && <p className="text-xs text-zinc-600 sm:hidden">Scroll the table sideways to see all columns.</p>}
-    <div className="overflow-x-auto rounded border bg-white"><table className={`w-full text-left text-sm ${isSelling ? 'min-w-[900px]' : isArchive ? 'min-w-[760px]' : ''}`}>
+    {isStoreText && <p className="text-sm text-zinc-600">Compare saved E-Order and Store text by SKU. Differences already applied by the Store sync show the previous Store text.</p>}
+    {isXeroText && xeroTextRows.some(row => row.xeroSalesDescription || row.xeroPurchaseDescription) &&
+      <VictronXeroDescriptionCsv company={company} disabled={busy || stale || Boolean(data?.error)} />}
+    {(isSelling || isArchive || isStoreText || isXeroText) && <p className="text-xs text-zinc-600 sm:hidden">Scroll the table sideways to see all columns.</p>}
+    {isStoreText || isXeroText ? <VictronTextComparison rows={rows.slice(0, limit)} store={isStoreText} />
+      : <div className={`overflow-x-auto rounded border bg-white ${isSelling ? '[overflow-anchor:none]' : ''}`}><table className={`w-full text-left text-sm ${isSelling ? 'min-w-[900px]' : isArchive ? 'min-w-[760px]' : ''}`}>
       <thead><tr className="border-b">
         <th className="p-3">Product</th>
         {isReview ? <><th className="p-3 whitespace-nowrap">ZA stock</th><th className="p-3">Review status</th></>
@@ -222,16 +234,27 @@ export default function VictronCatalogue() {
             </div>
           </div> : isSelling ? <div className="space-y-2">
             {(r.reason || r.reviewBlocker) && <p>{r.reason || r.reviewBlocker}</p>}
-            <button className={button} disabled={busy || stale || Boolean(data?.error) || Boolean(r.reason || r.reviewBlocker)} onClick={() => { setProposal(r); setConfirmBatch(false); }}>Review selling price</button>
+            <button className={button} aria-expanded={proposal?.fingerprint === r.fingerprint} disabled={busy || stale || Boolean(data?.error) || Boolean(r.reason || r.reviewBlocker)} onClick={() => { setProposal(r); setConfirmBatch(false); }}>Review selling price</button>
+            {proposal?.fingerprint === r.fingerprint && <section className="rounded border border-sky-700 bg-white p-3" aria-label="Confirm selling price update">
+              <h3 className="font-bold">{r.company === 'thanda-solar' ? 'Thanda' : 'Sensible'} · {r.sku}</h3>
+              <dl className="my-3 grid gap-2 text-sm">
+                <div><dt className="text-zinc-600">Current Xero selling price</dt><dd className="font-semibold">{money(r.previous)}</dd></div>
+                <div><dt className="text-zinc-600">Catalogue list price</dt><dd className="font-semibold">{money(r.proposed)}</dd></div>
+              </dl>
+              <p className="mb-3 text-sm">Prices exclude VAT.</p>
+              <div className="flex flex-wrap gap-2">
+                <button className={button} disabled={busy || stale || Boolean(data?.error) || Boolean(r.reason || r.reviewBlocker)} onClick={() => action({ action: 'apply-selling', fingerprint: r.fingerprint, confirmed: true })}>{busy ? 'Updating…' : 'Update Xero selling price'}</button>
+                <button className={button} disabled={busy} onClick={() => setProposal(null)}>Cancel</button>
+              </div>
+            </section>}
           </div> : r.reason || (supportsBatch && <button className={button} disabled={busy || stale || Boolean(data?.error)} onClick={() => action({ action: 'apply', fingerprint: r.fingerprint, confirmed: true })}>{busy && activeUpdate === r.fingerprint ? (isNew ? 'Adding…' : 'Updating…') : (isNew ? 'Add to Xero' : 'Update')}</button>)}
           {activeUpdate === r.fingerprint && (error || message) && <p role={error ? 'alert' : 'status'} className={`mt-2 text-sm ${error ? 'text-amber-800' : 'text-green-800'}`}>{error || message}</p>}
           {r.kind === 'archive' && <div className="mt-2 space-y-2">{archiveState(r).blocker && <p className="text-xs text-zinc-600">{archiveState(r).blocker}</p>}<button className={button} disabled={busy || !archiveState(r).ready} onClick={() => setProposal(r)}>Record completed archive</button></div>}
         </td>
       </tr>)}</tbody>
-    </table>{!rows.length && <p className="p-4">No matching proposals in the saved comparison.</p>}</div>
+    </table>{!rows.length && <p className="p-4">No matching proposals in the saved comparison.</p>}</div>}
     {rows.length > limit && <button className={button} onClick={() => setLimit(limit+50)}>Show more</button>}
-    {proposal?.kind === 'selling' ? <section ref={confirmationRef} className="rounded border-2 border-sky-700 bg-white p-4" aria-label="Confirm selling price update"><h2 className="font-bold">{proposal.company === 'thanda-solar' ? 'Thanda' : 'Sensible'} · {proposal.sku}</h2><p className="mt-2">{proposal.name}</p><dl className="my-3 grid gap-2 text-sm sm:grid-cols-2"><div><dt className="text-zinc-600">Current Xero selling price</dt><dd className="font-semibold">{money(proposal.previous)}</dd></div><div><dt className="text-zinc-600">Catalogue list price</dt><dd className="font-semibold">{money(proposal.proposed)}</dd></div></dl><p className="mb-3 text-sm">Update this item&apos;s selling price in the selected Xero company. All prices exclude VAT.</p><div className="flex flex-wrap gap-3"><button className={button} disabled={busy || stale || Boolean(data?.error) || Boolean(proposal.reason || proposal.reviewBlocker)} onClick={() => action({ action: 'apply-selling', fingerprint: proposal.fingerprint, confirmed: true })}>{busy ? 'Updating…' : 'Update Xero selling price'}</button><button className={button} disabled={busy} onClick={() => setProposal(null)}>Cancel</button></div></section>
-      : proposal && <section ref={confirmationRef} className="rounded border-2 border-sky-700 bg-white p-4" aria-label="Confirm completed archive"><h2 className="font-bold">{proposal.company === 'thanda-solar' ? 'Thanda' : 'Sensible'} · {proposal.sku}</h2><p className="my-3">Confirm you checked outstanding orders, stock is zero, and you have completed archival in Xero.</p><div className="flex gap-3"><button className={button} disabled={busy || !archiveState(proposal).ready} onClick={() => action({ action: 'archive-reviewed', fingerprint: proposal.fingerprint, confirmed: true })}>{busy ? 'Working…' : 'Confirm'}</button><button className={button} disabled={busy} onClick={() => setProposal(null)}>Cancel</button></div></section>}
+    {proposal?.kind === 'archive' && <section ref={confirmationRef} className="rounded border-2 border-sky-700 bg-white p-4" aria-label="Confirm completed archive"><h2 className="font-bold">{proposal.company === 'thanda-solar' ? 'Thanda' : 'Sensible'} · {proposal.sku}</h2><p className="my-3">Confirm you checked outstanding orders, stock is zero, and you have completed archival in Xero.</p><div className="flex gap-3"><button className={button} disabled={busy || !archiveState(proposal).ready} onClick={() => action({ action: 'archive-reviewed', fingerprint: proposal.fingerprint, confirmed: true })}>{busy ? 'Working…' : 'Confirm'}</button><button className={button} disabled={busy} onClick={() => setProposal(null)}>Cancel</button></div></section>}
     <details className="rounded border bg-white p-4"><summary className="cursor-pointer font-semibold">Quarterly sanity check</summary><p className="my-3 text-sm">Check the official quarterly price list against E-Order, announced new products, phase-outs and article-number changes. Record discrepancies here; the quarterly list never overwrites E-Order prices. Q4 2026 highlights: Venus GX end of life; gradual Lithium Smart phase-out; new article numbers; November EV charger launches.</p><textarea aria-label="Quarterly check findings" className="w-full rounded border p-3" rows={3} value={note} onChange={e => setNote(e.target.value)} placeholder="Quarter, source/reference, checks performed and discrepancies…" /><button className={button} disabled={busy || note.trim().length < 10} onClick={() => action({ action: 'quarterly', note })}>Save check record</button></details>
     <details className="rounded border bg-white p-4"><summary className="cursor-pointer font-semibold">Recent audit history</summary><ul className="mt-3 space-y-2 text-sm">{data?.events.map((e,i) => <li key={i}>{new Date(e.created_at).toLocaleString('en-ZA')} · {e.action} · {e.company} {e.sku} · operator {e.actor}{e.details.note && <p>{e.details.note}</p>}{e.details.result?.error && <p className="text-amber-800">{e.details.result.error}</p>}{e.details.changes && <details><summary className="cursor-pointer">View {e.details.changes.length} saved changes</summary><ul>{e.details.changes.map(c => <li key={c.sku}>{c.sku}: {money(c.previous)} → {money(c.proposed)}</li>)}</ul></details>}</li>)}</ul></details>
   </div></main>;

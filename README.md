@@ -225,9 +225,31 @@ The storefront shows product-level availability without a global source-health p
 
 **Admin → Data health** (`/admin/data-health`) shows what needs action first: source imports that failed or are late, real stock-record problems, catalogue removals, and confirmed additions waiting for their stock import. A successful supplier update can remove a product without failing its stock feed. Each card explains the source, next action and responsible person; raw timestamps, affected codes and request history are collapsed. **Thanda stock in Xero** means Thanda's owned inventory. **Victron/Renogy supplier stock in ZA** means supplier availability. Sensible's inventory stays separate and is not added to Store stock. Failure messages are bounded categories, not provider response bodies.
 
+The summary names actual work rather than counting supplier panels: for example,
+**5 Victron products need archive checks** and **2 Renogy products need a supplier
+decision**. Total supplier removals are background information under update
+details, not extra tasks. Archive links open Thanda's **Archive candidates**;
+company totals continue to count only cost changes, new products and active
+review candidates. Each named pending Store product links to its exact archive
+proposal; **Open all Thanda archive candidates** includes other Xero items too.
+A separate archive button keeps pending cleanup visible when
+those totals are zero. Inventory planning's Data health header has a **Review**
+link to the full page. Renogy's **Draft enquiry** builds editable text from saved
+article codes and canonical replacement records; copying/sending is deliberate
+and no mail, supplier or Xero request is made by drafting it. Each unresolved
+Renogy item has its own draft action and a supported link to the existing
+replacement editor. Recorded relationships do not become undecided when stock
+updates are late. A supplier reply can instead be recorded as temporary
+unavailability (review again in 90 days) or confirmed discontinuation, with a
+required note and undo. Replies never change stock, prices, visibility or Xero.
+They apply only to the current continuous supplier absence, so a reappearance
+followed by removal starts a new decision. Returning from a decision editor
+refreshes saved Data health, with focus/visibility events coalesced over
+15 seconds and no repeating poll.
+
 **Stock records to check** distinguishes missing Xero items, untracked inventory, missing observations and overdue quantities, with a resolution for each cause. Correct Xero item/tracking problems with the bookkeeper; persistent feed or mapping problems go to the Store maintainer with the diagnostic report. Confirmed supplier removals link to catalogue management instead of asking staff to retry a successful import. Renogy export absence is recorded separately from a stock-detail failure; see [Renogy catalogue evidence](docs/renogy-catalogue-lifecycle.md). Cached rate-limit deadlines remain visible and cannot be bypassed.
 
-Removal totals are informational. Only pending Thanda archive rows in the canonical saved comparison count as catalogue actions; products never owned in Xero and completed archives do not create new tasks. Recorded completions immediately reduce that count using the same absence-episode rule as catalogue review. A failed, unavailable or overdue comparison shows an unknown work count and a compare-saved-records instruction, retaining completed decisions. Renogy removals remain information rather than a second replacement-review queue.
+Removal totals are informational. Only pending Thanda archive rows in the canonical saved comparison count as Victron archive actions; products never owned in Xero and completed archives do not create new tasks. Recorded completions immediately reduce that count using the same absence-episode rule as catalogue review. A failed, unavailable or overdue comparison shows an unknown work count and a compare-saved-records instruction, retaining completed decisions. Renogy absences prompt a supplier enquiry, separate from stock-data failures; existing canonical replacement records provide context without creating a second replacement map or changing stock.
 
 **Check status** reads local evidence. A real administrator opening this page with Thanda stock evidence older than 35 minutes can queue the existing five-minute importer, provided no request is pending and no attempt occurred in the last 15 minutes. Confirmed Thanda catalogue additions and recorded archives queue that same importer immediately; repeated requests coalesce. The importer reads stored Hub data and retains the request until the Hub observation has caught up. It compares the captured request at completion so a newer catalogue action cannot be lost. Recent confirmed additions awaiting an older saved Items list show **Waiting for stock import** for at most two hours; a newer complete snapshot that still lacks the article remains a genuine stock-record problem. The page makes at most three local progress checks, 45 seconds apart. These checks never repeat a catalogue write or manufacture a zero balance.
 

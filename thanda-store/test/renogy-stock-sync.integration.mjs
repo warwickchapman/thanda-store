@@ -180,9 +180,11 @@ try {
   assert.deepEqual(result.catalogue, { listed: 3, absent: 1 });
   assert.equal(removed.details.cataloguePresent, false);
   observedDuring(removed.details.catalogueObservedAt, exportDownloadedAt, completed);
+  assert.equal(removed.details.catalogueAbsentSince, removed.details.catalogueObservedAt);
   const retainedDetails = { ...removed.details };
   delete retainedDetails.cataloguePresent;
   delete retainedDetails.catalogueObservedAt;
+  delete retainedDetails.catalogueAbsentSince;
   assert.deepEqual(retainedDetails, removedDetails, 'Absence must not fabricate zero, hide, rewrite content or freshen stock.');
   assert.deepEqual({ ...removed, details: retainedDetails }, removedBefore, 'Only catalogue membership metadata changes.');
   assert.equal(positive.id, originalIds.get(positive.sku)); assert.equal(zero.id, originalIds.get(zero.sku));
@@ -230,6 +232,8 @@ try {
   missingSearchSku = fixtures[0].sku;
   const missingSearch = await run('export');
   assert.deepEqual(missingSearch.notFound, [missingSearchSku]);
+  assert.equal((await products()).find(product => product.sku === 'RNG-REMOVED').details.catalogueAbsentSince,
+    removed.details.catalogueAbsentSince, 'Repeated complete absences preserve their first observation.');
   let retained = (await products()).find(product => product.sku === missingSearchSku);
   assert.equal(retained.details.cataloguePresent, true);
   assert.equal(retained.details.supplierObservedAt, positive.details.supplierObservedAt);
@@ -244,6 +248,8 @@ try {
   assert.equal(partial.failed.length, 1);
   rows = await products();
   assert.equal(rows.find(product => product.sku === returning.sku).details.cataloguePresent, true);
+  assert.equal(rows.find(product => product.sku === returning.sku).details.catalogueAbsentSince, null,
+    'A returning article ends the previous absence episode.');
   retained = rows.find(product => product.sku === failedDetailSku);
   assert.equal(retained.details.cataloguePresent, true);
   assert.equal(retained.details.supplierObservedAt, beforeFailedDetail.details.supplierObservedAt, 'A failed stock refresh must retain its real source observation.');

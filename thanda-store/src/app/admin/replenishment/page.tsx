@@ -165,11 +165,13 @@ function HealthDetails({ report, children }: { report: Report; children: React.R
   }, [signature]);
   const hasIssues = report.dataHealth.sourceIssues.length > 0 || report.dataHealth.warnings.length > 0 || report.items.some(item => item.suggestedOrder === null || item.itemReviewReasons.length > 0);
   return <details ref={details} onToggle={event => { setOpen(event.currentTarget.open); acknowledge(); }}>
-    <summary className="cursor-pointer font-semibold">
-      Data health{report.dataHealth.unavailableCount > 0 && ` · ${report.dataHealth.unavailableCount} withheld`}
-      {report.dataHealth.sourceIssues.length > 0 && ` · ${report.dataHealth.sourceIssues.length} source issues`}
-      {!hasIssues && " · No current issues"}
-      {hasIssues && !open && seen !== signature && <span className="ml-2 inline-block rounded-full bg-amber-200 px-2 py-0.5 text-xs text-amber-950">New changes</span>}
+    <summary className="flex cursor-pointer items-center justify-between gap-3 font-semibold">
+      <span><span aria-hidden="true" className="mr-1">{open ? "▾" : "▸"}</span>Data health{report.dataHealth.unavailableCount > 0 && ` · ${report.dataHealth.unavailableCount} withheld`}
+        {report.dataHealth.sourceIssues.length > 0 && ` · ${report.dataHealth.sourceIssues.length} source issues`}
+        {!hasIssues && " · No current issues"}
+        {hasIssues && !open && seen !== signature && <span className="ml-2 inline-block rounded-full bg-amber-200 px-2 py-0.5 text-xs text-amber-950">New changes</span>}
+      </span>
+      <Link href="/admin/data-health" aria-label="Review data health" className="inline-flex shrink-0 items-center justify-center rounded-md border border-current/20 bg-white px-3 py-2 text-sm font-semibold">Review</Link>
     </summary>
     {children}
   </details>;

@@ -36,6 +36,35 @@ no second map or change to historical family demand.
 See [supplier sync and media budget](../README.md#victron-sync) for commands,
 the cache freshness requirement and request ceilings.
 
+## Product text checks
+
+Choose **E-Order vs Store text** to compare the same article code across the two
+saved sources. The E-Order listing title is compared with the Store name.
+Long descriptions are compared when both sources have one. Extended
+descriptions are observed through the existing media refresh queue. The
+comparison ignores a leading `Victron`, the added `*120V*` label, and
+whitespace differences.
+The sync retains the previous text and date of its most recent change to
+each name or description, so you can still review a change after it reaches
+the Store. Existing manually managed names and descriptions keep their edits.
+
+Choose **Xero description prefixes** for Thanda or Sensible to review existing
+sales and purchase descriptions that need the prefix. The check uses literal
+Victron SKUs identified by the saved E-Order catalogue, Store listing or
+recorded Victron replacement history.
+Export **Items** from the same organisation in Xero and upload that CSV using
+**Prepare Xero description CSV**. The prepared file contains the rows with
+proposed changes and preserves the original item codes, prices and other
+columns. The export's item name, prices and account codes are checked against
+the saved Xero items for that company. Rows with differences in those fields
+or conflicting sales or purchase descriptions are skipped. Upload the result
+to Xero and verify the expected update count and zero new items before
+confirming. See [Xero’s bulk item update process](https://central.xero.com/0/article/Update-or-delete-an-inventory-item).
+
+The text checks use the previously fetched supplier and company snapshots.
+The CSV preparation queries the saved review only. Both add zero E-Order,
+Hub or Xero requests per run or day, with no backfill, retry or quota impact.
+
 ## Data health and catalogue decisions
 
 This page owns Victron product additions, cost changes, eligibility acceptance,
@@ -93,11 +122,13 @@ parallel Victron creation preview, and existing audits are retained.
   Both comparisons run even when the other amount already matches. The same literal
   SKU can therefore have a cost proposal and a separate selling-price proposal.
 - **Selling prices** shows the current Xero selling price, catalogue list price and
-  difference, all excluding VAT. **Review selling price** opens the company/SKU and
-  exact before/after amounts; **Update Xero selling price** is the explicit approval.
+  difference, all excluding VAT. Matching prices are omitted. **Review selling price**
+  opens the company/SKU and exact before/after amounts in that row. Confirm with
+  **Update Xero selling price**.
   Both decreases and increases can be reviewed. A known zero existing selling price
   can be corrected; missing, disabled or invalid selling configuration stays visible
-  with a blocker and cannot be implicitly enabled. Exact Xero item identity is required.
+  with a blocker when a price differs or is unknown. Blocked rows cannot be selected.
+  Exact Xero item identity is required.
 - New products: reviewed tracked definitions with zero opening-balance writes and
   list selling price. Account mappings: Thanda inventory 631, COGS 311, sales 201;
   Sensible inventory 630, COGS 310, sales 200; INPUT3/OUTPUT3. Hub checks active
@@ -108,17 +139,17 @@ parallel Victron creation preview, and existing audits are retained.
   without a second confirmation. The row shows progress and the outcome.
 - Click **Add to Xero** on a new-product row to create the displayed definition.
   Its purchase cost and initial selling price are shown before adding.
-- Victron 120V-only models follow the normal add and price review workflow. The
-  creation preview starts with `Victron *120V*`, followed by the supplier description.
-  The existing Hub command uses that text for the Xero selling and purchase
-  descriptions and the first 50 characters for the item name. Existing Xero items
-  receive price updates through the ordinary price review.
+- Creation previews start with `Victron`, or `Victron *120V*` for 120V-only
+  models. They spell out `<` and `>` as `before` and `after`. The Hub uses the
+  full text for the Xero sales and purchase descriptions and shortens the item
+  name to fit Xero's 50-character field. Existing Xero items receive price
+  updates through the ordinary price review.
   Creation still uses one Items preflight `GET` and one create-only `PUT /Items`
   per approved single item or batch, with the existing quota checks. The label
   adds zero supplier, Hub or Xero calls per action and zero scheduled calls.
 - Select up to 50 cost changes, selling-price changes or new products in one company
   and confirm the batch. Additions, costs and selling prices are separate selections.
-  **Review selected selling prices** opens the same confirmation panel as cost changes.
+  **Review selected selling prices** opens the same inline confirmation panel as cost changes.
   The selected rows stay checked in the comparison table below the confirmation button.
   Confirm the batch to send the update to Xero. New-product confirmation shows the
   initial cost, list selling price and zero opening balance.
@@ -143,6 +174,14 @@ parallel Victron creation preview, and existing audits are retained.
   this rule. Store catalogue review and the Hub write
   guard use the same prefix rule. Solar-home-system products still require
   regional review. The original supplier observation is retained.
+  Retained unavailable panel records form a quiet watch list; they do not need
+  to be created in Xero simply to remain monitored. If a panel is absent from
+  E-Order and has no corresponding Xero item, it is information rather than an
+  archive task. If it returns to E-Order, the existing sync records its new
+  membership and stock. Positive literal ZA stock makes it a counted **Needs
+  review** candidate, but panel writes remain blocked in both the Store and
+  Hub. Confirm South African supply before implementing a coordinated exception;
+  do not enable an Add button against a Hub that will reject the prefix.
 - Pricing applies to literal article codes, never across a successor family.
   `victron_sku_successions` provides predecessor/successor labels; the shared
   resolver recognises R packaging aliases and prevents automatic duplicate creation.
@@ -176,7 +215,7 @@ queue survives older Hub snapshots and changes made during an active import.
 
 The daily timer runs at 07:00 Africa/Johannesburg. The Admin menu orange dot is
 an outstanding-work indicator: it appears only when either company's **Cost
-changes**, **Selling prices**, **New products** or counted **Needs review** queue has entries. Archive
+changes**, **New products** or counted **Needs review** queue has entries. Archive
 candidates, comparison errors and overdue runs do not independently light the
 dot. Errors and overdue warnings remain visible on the catalogue page. The dot
 clears when the counted work is resolved or ignored; acknowledgement cannot
@@ -184,9 +223,9 @@ hide outstanding work, so the acknowledgement button is no longer shown.
 No email delivery or recipient configuration is included.
 
 The company dropdown shows **Thanda (N)** and **Sensible (N)**, where each total
-includes that company's cost changes, selling-price differences, new products and counted review candidates.
-The change-type dropdown order is **Cost changes**, **Selling prices**,
-**New products**, **Needs review**, then **Archive candidates**. Its counts and company totals come from
+is that company's cost changes + new products + counted review candidates.
+The change-type dropdown order is **Cost changes**, **New products**, **Needs
+review**, then **Archive candidates**. Its counts and company totals come from
 the same server calculation as the menu dot, before search or archive-status
 filtering. Archive rows remain available but never contribute to a company total.
 Counts refer to individual saved proposals, not replacement-family stock totals.
@@ -469,7 +508,7 @@ and a `reconciled` event was added to the Store audit.
 
 ## Verification
 
-- `node --test test/victron-catalogue-review.test.mjs test/victron-catalogue-route.test.mjs test/victron-pricing.test.mjs test/victron-sku-family.test.mjs test/victron-catalogue-lifecycle.test.mjs test/victron-archive-review.test.mjs test/victron-catalogue-selling-ui.test.mjs test/data-health-review-routes.test.mjs test/data-health-review-scope.test.mjs test/stock-review-view.test.mjs test/stock-item-review-ui.test.mjs test/victron-catalogue-navigation.test.mjs test/data-health-actions.test.mjs`
+- `node --test test/victron-catalogue-review.test.mjs test/victron-catalogue-route.test.mjs test/victron-pricing.test.mjs test/victron-sku-family.test.mjs test/victron-catalogue-lifecycle.test.mjs test/victron-archive-review.test.mjs test/data-health-review-routes.test.mjs test/data-health-review-scope.test.mjs test/stock-review-view.test.mjs test/stock-item-review-ui.test.mjs test/victron-catalogue-navigation.test.mjs test/data-health-actions.test.mjs`
   includes the actual Store route boundary with plain-text errors, lost connections,
   audit failures, deferrals, stable selections and separate operation identifiers,
   plus 50-product creation batches for both companies, packaging conflicts,

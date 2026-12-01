@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 type Product = { sku: string; name: string; hidden: boolean };
 type Succession = { predecessorSku: string; successorSku: string; sourceDescription: string; firstSeenAt: string; lastSeenAt: string };
@@ -8,6 +8,10 @@ type Listing = { products: Product[]; successions: Succession[] };
 const field = 'mt-1 w-full rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm font-normal text-zinc-950';
 const button = 'rounded-md border border-zinc-300 px-3 py-2 text-sm font-semibold hover:bg-zinc-100 disabled:opacity-50';
 const normaliseSku = (value: string) => value.trim().toUpperCase();
+const linkedSku = (search: string) => {
+  const sku = normaliseSku(new URLSearchParams(search).get('renogySku') || '');
+  return /^[A-Z0-9][A-Z0-9._-]{1,149}$/.test(sku) ? sku : null;
+};
 
 async function responseData(response: Response) {
   const data = await response.json();
@@ -22,6 +26,14 @@ export function RenogySkuSuccessions() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const panel = useRef<HTMLDetailsElement>(null);
+  const linkApplied = useRef(false);
+
+  useEffect(() => {
+    // A diagnostic link only opens the existing editor. Its toggle handler
+    // loads saved products; it never saves or assumes this code is current.
+    if (linkedSku(window.location.search) && panel.current) panel.current.open = true;
+  }, []);
 
   async function refresh() {
     setBusy(true); setError('');
@@ -57,8 +69,15 @@ export function RenogySkuSuccessions() {
 
   const previous = listing?.products.find(product => normaliseSku(product.sku) === normaliseSku(predecessorSku));
   const replacement = listing?.products.find(product => normaliseSku(product.sku) === normaliseSku(successorSku));
-  return <details className="mt-6 rounded-lg border border-zinc-200 bg-white" onToggle={event => {
-    if (event.currentTarget.open && !listing && !busy) void refresh();
+  return <details id="renogy-sku-successions" ref={panel} className="mt-6 scroll-mt-6 rounded-lg border border-zinc-200 bg-white" onToggle={event => {
+    if (event.currentTarget.open && !listing && !busy) {
+      if (!linkApplied.current) {
+        linkApplied.current = true;
+        const sku = linkedSku(window.location.search);
+        if (sku) setPredecessorSku(sku);
+      }
+      void refresh();
+    }
   }}>
     <summary className="cursor-pointer px-4 py-4 text-sm font-semibold">Renogy SKU replacements</summary>
     <div className="border-t border-zinc-100 p-4">

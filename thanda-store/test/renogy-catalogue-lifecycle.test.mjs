@@ -10,7 +10,7 @@ test('a complete Renogy export records membership independently of missing or ze
   assert.deepEqual(rows.map(row => row.SKU), ['RNG-CURRENT', 'RNG-UNKNOWN']);
   assert.equal(rows[0].Stock, '0');
   assert.equal(rows[1].Stock, '');
-  assert.deepEqual(renogyCatalogueMembershipDetails(rows[0]), { cataloguePresent: true, catalogueObservedAt: observedAt });
+  assert.deepEqual(renogyCatalogueMembershipDetails(rows[0]), { cataloguePresent: true, catalogueObservedAt: observedAt, catalogueAbsentSince: null });
   assert.deepEqual(renogyCatalogueMembershipDetails({ source: 'warehouse-csv', stockObservedAt: observedAt }), {});
 });
 

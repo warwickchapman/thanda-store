@@ -1,5 +1,5 @@
 import { assertHubSnapshot } from './xero/hub.mjs';
-import { archiveCompletionRecorded, companies, ensureReviewSchema, reviewCatalogue, advanceHistory, changeSignature, readReviewDecisions } from './victron-catalogue-review.mjs';
+import { archiveCompletionRecorded, companies, ensureReviewSchema, reviewCatalogue, reviewVictronProductText, advanceHistory, changeSignature, readReviewDecisions } from './victron-catalogue-review.mjs';
 
 export async function catalogueHub(company, path, init = {}) {
   if (!companies.includes(company)) throw new Error('Unknown Xero company');
@@ -38,7 +38,14 @@ export async function refreshReview(pool, request = catalogueHub) {
     await ensureReviewSchema(db);
     locked = (await db.query("SELECT pg_try_advisory_lock(hashtext('victron-catalogue-review')) AS locked")).rows[0].locked;
     if (!locked) throw new Error('Another catalogue review is running.');
-    const evidence = (await db.query('SELECT * FROM victron_catalogue_evidence WHERE id=true')).rows[0];
+    // Read the supplier observation and Store copy from the same database
+    // snapshot so a catalogue sync cannot mix two generations of the text.
+    const evidence = (await db.query(`SELECT observed_at, products, COALESCE((
+      SELECT jsonb_agg(jsonb_build_object('sku', sku, 'name', name, 'details',
+        jsonb_build_object('description', details->'description', 'victronNameChange', details->'victronNameChange',
+          'victronDescriptionChange', details->'victronDescriptionChange')))
+      FROM products WHERE supplier='victron'), '[]'::jsonb) AS store_products
+      FROM victron_catalogue_evidence WHERE id=true`)).rows[0];
     if (!evidence) throw new Error('Wait for a complete supplier catalogue sync.');
     const state = (await db.query('SELECT * FROM victron_catalogue_review WHERE id=true')).rows[0];
     const successions = (await db.query('SELECT predecessor_sku,successor_sku FROM victron_sku_successions')).rows;
@@ -58,7 +65,9 @@ export async function refreshReview(pool, request = catalogueHub) {
       if (/\bVictron\b/i.test(`${item.Name} ${item.Description} ${item.PurchaseDescription}`) && !prior[item.Code]) prior[item.Code] = { day: null, absentDays: 0 };
     }
     const history = advanceHistory(prior, evidence.products, day, successions, observedAt);
-    let rows = reviewCatalogue({ catalogue: evidence.products, items, successions, history, decisions, observedAt });
+    const review = { catalogue: evidence.products, items, successions, history, decisions, observedAt };
+    let rows = reviewCatalogue(review);
+    rows.push(...reviewVictronProductText({ ...review, storeProducts: evidence.store_products }));
     rows = rows.map(row => ({ ...row, xeroObservedAt: itemObservations[row.company] }));
     const completed = (await db.query("SELECT company,sku,max(created_at) AS completed_at FROM victron_catalogue_events WHERE action='archive-reviewed' GROUP BY company,sku")).rows;
     rows = rows.filter(row => !archiveCompletionRecorded(row, history, completed));

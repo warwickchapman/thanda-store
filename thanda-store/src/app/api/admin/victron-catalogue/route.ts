@@ -39,7 +39,7 @@ export async function GET(request: Request) {
       return !Number.isFinite(time) || Date.now() - time > age || time > Date.now() + 300000;
     };
     const overdue = staleTime(state.checked_at, 26 * 3600000) || staleTime(state.observed_at, 24 * 3600000)
-      || state.rows.some((row: { xeroObservedAt?: string }) => staleTime(row.xeroObservedAt, 24 * 3600000));
+      || state.rows.some((row: { kind?: string; xeroObservedAt?: string }) => row.kind !== 'store-text' && staleTime(row.xeroObservedAt, 24 * 3600000));
     const counts = catalogueCounts(state.rows);
     const attention = Object.values(counts).some(company => company.total > 0);
     if (new URL(request.url).searchParams.get('summary') === '1') return NextResponse.json({ attention, counts });

@@ -24,6 +24,8 @@ function text(element) {
   return typeof element === 'object' ? text(element.props?.children) : String(element);
 }
 const settle = async () => { for (let pass = 0; pass < 4; pass++) await new Promise(resolve => setImmediate(resolve)); };
+const VictronTextComparison = () => null;
+const VictronXeroDescriptionCsv = () => null;
 async function mount(rows, { search = '', refreshedRows = rows, overdue = false, error = null, post } = {}) {
   const state = [], effects = [], calls = [];
   let cursor = 0, mounted = false, submitted = false;
@@ -43,6 +45,8 @@ async function mount(rows, { search = '', refreshedRows = rows, overdue = false,
   const modules = {
     react, 'react/jsx-runtime': jsx,
     '@/components/admin/admin-menu': { AdminMenu: () => null },
+    '@/components/admin/victron-text-comparison': { VictronTextComparison },
+    '@/components/admin/victron-xero-description-csv': { VictronXeroDescriptionCsv },
     '@/lib/victron-catalogue-navigation.mjs': { linkedCatalogueItem },
     '@/lib/victron-archive-review.mjs': { archiveReadiness, archiveReadyRows },
   };
@@ -77,6 +81,28 @@ const checkedRows = view => nodes(view.tree).filter(element => element.type === 
 const bodyText = view => text(find(view, element => element.type === 'tbody'));
 const selectCategory = (view, kind) => field(view, 'Change type').props.onChange({ target: { value: kind } });
 
+test('text comparisons use saved records and scope Xero CSV preparation to the selected company', async () => {
+  const store = row('store-text', { company: 'store', sku: 'SCC100', storeNameChange: {
+    supplier: 'SmartSolar controller', store: 'Former title', syncedAt: '2026-11-30T12:00:00Z',
+  } });
+  const thanda = row('xero-description', { xeroSalesDescription: { current: 'Sales wording', proposed: 'Victron Sales wording' } });
+  const sensible = row('xero-description', { company: 'sensible-solar', sku: 'SCC200',
+    xeroPurchaseDescription: { current: 'Purchase wording', proposed: 'Victron Purchase wording' } });
+  const view = await mount([store, thanda, sensible]);
+  selectCategory(view, 'store-text');
+  assert.equal(field(view, 'Company'), undefined);
+  assert.equal(find(view, element => element.type === VictronTextComparison).props.rows[0].sku, store.sku);
+  field(view, 'Find product').props.onChange({ target: { value: 'former title' } });
+  assert.equal(find(view, element => element.type === VictronTextComparison).props.rows.length, 1);
+  field(view, 'Find product').props.onChange({ target: { value: '' } });
+  selectCategory(view, 'xero-description');
+  assert.equal(find(view, element => element.type === VictronXeroDescriptionCsv).props.company, 'thanda-solar');
+  field(view, 'Company').props.onChange({ target: { value: 'sensible-solar' } });
+  assert.equal(find(view, element => element.type === VictronXeroDescriptionCsv).props.company, 'sensible-solar');
+  assert.equal(find(view, element => element.type === VictronTextComparison).props.rows[0].sku, sensible.sku);
+  assert.deepEqual(view.calls, [{ method: 'GET', body: null }]);
+});
+
 test('selling differences are distinct from cost proposals for the same literal SKU and company', async () => {
   const rows = [row('price', { previous: 100, proposed: 120 }), row('selling')];
   const view = await mount(rows, { search: '?company=thanda-solar&kind=selling&sku=PMP482305010' });
@@ -101,6 +127,8 @@ test('selling update displays exact company and before/after values before sendi
   selectCategory(view, 'selling');
   button(view, 'Review selling price').props.onClick();
   const confirmation = field(view, 'Confirm selling price update');
+  const productRow = find(view, element => element.type === 'tr' && text(element).includes(selling.sku));
+  assert.ok(nodes(productRow).some(element => element.props?.['aria-label'] === 'Confirm selling price update'));
   assert.match(text(confirmation), /Thanda · PMP482305010/);
   assert.match(text(confirmation), /Current Xero selling priceR 200.00/);
   assert.match(text(confirmation), /Catalogue list priceR 250.00/);

@@ -33,8 +33,12 @@ export type DataSourceStatus = StockSourceStatus & {
   awaitingStockImports?: Array<{ sku: string; name: string; createdAt: string }>;
   lifecycleCount?: number;
   lifecycleActionCount?: number | null;
+  lifecycleActionItems?: Array<{ sku: string; name: string }>;
+  supplierConfirmationCount?: number;
   lifecycleReviewMessage?: string;
-  lifecycleItems?: Array<{ sku: string; name: string; observedAt: string | null }>;
+  lifecycleItems?: Array<{ sku: string; name: string; observedAt: string | null; replaces?: string[]; replacedBy?: string[];
+    currentReplacements?: string[]; reviewStatus?: 'replacement-recorded' | 'supplier-reply-recorded' | 'supplier-confirmation';
+    reviewEpisode?: string | null; supplierReview?: { decision: 'temporary' | 'discontinued'; note: string; reviewedAt: string; reviewUntil?: string | null } | null }>;
   lifecycleReviewUrl?: string;
   recovery?: string[];
   issues?: Array<{ sku: string; name: string; reason: string; remedy: string; observedAt: string | null;
@@ -81,7 +85,7 @@ function existingRun(row: StoredState | undefined, observedAt: unknown, sourceId
 export async function getDataHealth({ includeIssues = false, includeInventoryScope = false } = {}): Promise<DataHealth> {
   // All reads are local. Do not ask the Hub, Xero or a supplier for dashboard
   // evidence: this page must remain usable while an upstream service is down.
-  const [products, runs, orderRows, quoteRows, invoiceRows, creditRows, reviews, victronCooldowns, successions, creations, catalogueReviews, archives] = await Promise.all([
+  const [products, runs, orderRows, quoteRows, invoiceRows, creditRows, reviews, victronCooldowns, successions, creations, catalogueReviews, archives, renogySuccessions] = await Promise.all([
     optionalRows('SELECT supplier, sku, name, stock_on_hand, details FROM products'),
     optionalRows('SELECT * FROM data_sync_status'),
     optionalRows('SELECT * FROM victron_order_sync_state WHERE id=true'),
@@ -103,6 +107,7 @@ export async function getDataHealth({ includeIssues = false, includeInventorySco
         AND proposal->>'action'='new' AND NULLIF(proposal->>'code','') IS NOT NULL`),
     includeIssues ? optionalRows('SELECT checked_at,observed_at,rows,history,error FROM victron_catalogue_review WHERE id=true') : Promise.resolve([]),
     includeIssues ? optionalRows("SELECT company,sku,max(created_at) AS completed_at FROM victron_catalogue_events WHERE company='thanda-solar' AND action='archive-reviewed' GROUP BY company,sku") : Promise.resolve([]),
+    includeIssues ? optionalRows("SELECT 'renogy' AS supplier,predecessor_sku,successor_sku FROM renogy_sku_successions") : Promise.resolve([]),
   ]);
   const reviewsBySku = new Map(reviews.map(row => [`${row.supplier}:${row.sku}`, row]));
   for (const product of products) product.stockReview = reviewsBySku.get(`${product.supplier}:${product.sku}`);
@@ -151,14 +156,15 @@ export async function getDataHealth({ includeIssues = false, includeInventorySco
       run = { ...existingRun(row, observedAt, source.id), ...run };
     }
     const status = summarizeSource(source, observations, run, new Date(checkedAt)) as DataSourceStatus;
-    const supplierScope = supplierStockScope(source.id, visibleProducts, new Date(checkedAt));
+    const supplierScope = supplierStockScope(source.id, visibleProducts, new Date(checkedAt), renogySuccessions, products);
     status.lifecycleCount = supplierScope.lifecycleItems.length;
     if (includeIssues) {
       status.lifecycleItems = supplierScope.lifecycleItems;
+      if (source.id === 'renogy') status.supplierConfirmationCount = supplierScope.lifecycleItems.filter(item => item.reviewStatus === 'supplier-confirmation').length;
       Object.assign(status, supplierLifecycleActions(source.id, supplierScope.lifecycleItems, catalogueReviews[0], archives, new Date(checkedAt)));
     }
     if (status.lifecycleCount) status.lifecycleReviewUrl = source.id === 'victron'
-      ? '/admin/victron-catalogue?company=thanda-solar' : '/admin/products';
+      ? '/admin/victron-catalogue?company=thanda-solar&kind=archive' : '/admin/products';
     // When every supplier product has been removed, retain the actual complete
     // catalogue observation instead of manufacturing a stock-zero placeholder.
     if (!observations.length && status.lifecycleCount > 0) {

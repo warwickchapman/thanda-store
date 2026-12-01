@@ -108,6 +108,14 @@ test('review summary and full page silence zero/unknown stock without hiding row
   assert.equal((await acknowledged.get(true)).body.attention,true);
 });
 
+test('a Store text finding does not require a Xero observation or affect the price-work summary', async () => {
+  const h = harness({ rows: [{ ...product, company: 'store', kind: 'store-text', xeroObservedAt: undefined }] });
+  const result = await h.get();
+  assert.equal(result.body.overdue, false);
+  assert.equal(result.body.attention, false);
+  assert.equal(result.body.rows[0].kind, 'store-text');
+});
+
 const reviewProduct = { ...product, kind:'review', reason:'Solar home system: South African eligibility requires review.',
   approvalReason:'Solar home system: South African eligibility requires review.',reviewBlocker:null,reviewAction:'price',zaStock:3,ignoredUntil:null };
 test('review accepts server-derived new/price actions through the existing audited command and persists only confirmed approvals', async () => {

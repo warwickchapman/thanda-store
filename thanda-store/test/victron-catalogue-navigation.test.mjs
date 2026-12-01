@@ -42,6 +42,8 @@ async function mount(rows, search, refreshedRows = rows) {
   };
   const modules = { react, 'react/jsx-runtime': jsx,
     '@/components/admin/admin-menu': { AdminMenu: () => null },
+    '@/components/admin/victron-text-comparison': { VictronTextComparison: () => null },
+    '@/components/admin/victron-xero-description-csv': { VictronXeroDescriptionCsv: () => null },
     '@/lib/victron-catalogue-navigation.mjs': { linkedCatalogueItem },
     '@/lib/victron-archive-review.mjs': { archiveReadiness, archiveReadyRows },
   };

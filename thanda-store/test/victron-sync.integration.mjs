@@ -26,6 +26,8 @@ const pool = new pg.Pool({ connectionString: database.toString() });
 const cwd = fileURLToPath(new URL('../', import.meta.url));
 const apiRoot = 'https://victron.test/api/v1';
 const xs70 = 'ORI121221040';
+const originalXsName = 'Orion XS 12/12-70A DC-DC battery charger';
+const originalXsDescription = `Official ${xs70} description`;
 const predecessor = 'PMP482305010';
 const successor = 'PMP482305012';
 const empty = 'ZZ-EMPTY';
@@ -36,13 +38,15 @@ let mediaMode = 'success';
 let sourcePrice = 100;
 let includeCold = false;
 let invalidXsPrice = false;
+let xsName = originalXsName;
+let xsDescription = originalXsDescription;
 
 function supplier(sku, description, stock = 4) {
   return { sku, description, category: 'DC-DC converters', price: invalidXsPrice && sku === xs70 ? null : sourcePrice,
     currency: 'ZAR', enduser_price_zar: { price: 200 }, all_stock_by_warehouse: { af_sa_inzuzo: stock } };
 }
 function catalogue() {
-  return [supplier(xs70, 'Orion XS 12/12-70A DC-DC battery charger'),
+  return [supplier(xs70, xsName),
     supplier(predecessor, `MultiPlus 48/3000 230V *If 0, order ${successor}*`, 0),
     supplier(successor, 'MultiPlus 48/3000 230V'),
     supplier('SPM040000000', 'Solar panel'), supplier('REG120', 'Charger 120V'),
@@ -74,7 +78,7 @@ const server = http.createServer((request, response) => {
     }
     response.end(JSON.stringify({ sku, product_data: sku === empty ? {} : {
       main_images: [{ url: `https://www.victronenergy.com/upload/${sku}.png` }],
-      description: `Official ${sku} description`, documents: [],
+      description: sku === xs70 ? xsDescription : `Official ${sku} description`, documents: [],
     } })); return;
   }
   response.statusCode = 404; response.end('{}');
@@ -159,12 +163,16 @@ try {
   assert.equal((await product(xs70)).details.localStockOnHand, 2);
   assert.ok((await product(xs70)).details.supplierObservedAt);
   assert.equal((await product(xs70)).details.supplierStockStatus, 'known');
+  assert.equal((await product(xs70)).details.victronNameChange, undefined, 'a SKU fallback is not a previous product name');
+  assert.equal((await product(xs70)).details.victronDescriptionChange, undefined, 'an initial description is not a change');
   for (const sku of ['SPM040000000', 'UNTRACKED-NEW']) assert.equal(await product(sku), undefined, `${sku} must not be published`);
   assert.equal((await product('MANUAL')).name, 'Manual name');
   assert.equal((await product('MANUAL')).price, '99.00');
   assert.equal((await product('MANUAL')).details.hidden, true);
   assert.equal((await product('MANUAL')).image_url, '/api/store-product-images/manual-test');
   assert.equal((await product('MANUAL')).details.description, protectedDetails.description);
+  assert.equal((await product('MANUAL')).details.victronNameChange, undefined);
+  assert.equal((await product('MANUAL')).details.victronDescriptionChange, undefined);
   assert.deepEqual((await pool.query('SELECT predecessor_sku,successor_sku FROM victron_sku_successions')).rows,
     [{ predecessor_sku: predecessor, successor_sku: successor }]);
   assert.equal((await product(predecessor)).details.localStockOnHand, 5, 'supplier succession does not move historical stock');
@@ -178,12 +186,30 @@ try {
   await pool.query(`INSERT INTO victron_product_media_state(sku,attempted_at,next_attempt_at,last_outcome)
     VALUES($1,now()-interval '1 day',now()-interval '1 second','missing')
     ON CONFLICT(sku) DO UPDATE SET next_attempt_at=EXCLUDED.next_attempt_at`, [empty]);
+  xsName = `${originalXsName} (12V input)`;
   const sparse = await runJob({ extended: true, preferred: empty });
   assert.equal(sparse.requests.filter(call => call.path.includes('products-extended')).length, 1);
+  const nameChange = (await product(xs70)).details.victronNameChange;
+  assert.deepEqual(nameChange, { previous: originalXsName, current: xsName, observedAt: (await evidence()).observed_at.toISOString() });
   assert.equal((await product(empty)).image_url, 'https://www.victronenergy.com/retained.png');
   assert.equal((await product(empty)).details.description, retainedDetails.description);
   assert.deepEqual((await product(empty)).details.documents, retainedDetails.documents);
   assert.equal((await runStatus()).last_status, 'success');
+
+  // A meaningful description change is retained through later syncs. Prefix
+  // and spacing differences alone do not replace the last meaningful name change.
+  xsName = `Victron  ${xsName}`;
+  xsDescription = `${originalXsDescription} with updated connector information`;
+  await pool.query("UPDATE victron_product_media_state SET next_attempt_at=now()-interval '1 second' WHERE sku=$1", [xs70]);
+  const changed = await runJob({ extended: true });
+  assert.equal(changed.requests.filter(call => call.path.includes('products-extended')).length, 1);
+  const changedDetails = (await product(xs70)).details;
+  const descriptionChange = changedDetails.victronDescriptionChange;
+  assert.deepEqual(changedDetails.victronNameChange, nameChange);
+  assert.equal(changedDetails.description, xsDescription);
+  assert.equal(descriptionChange.previous, originalXsDescription);
+  assert.equal(descriptionChange.current, xsDescription);
+  assert.ok(Date.parse(descriptionChange.observedAt) >= Date.parse(nameChange.observedAt));
 
   // Actual persisted SQL backoff grows and caps, and an older attempt cannot
   // overwrite a more recent retry decision.
@@ -218,10 +244,15 @@ try {
   // receiving its live supplier observation and cost.
   await pool.query('DROP TABLE thanda_inventory_evidence');
   includeCold = true; sourcePrice = 110;
+  const savedXsName = xsName;
+  xsName = '';
   const cold = await runJob();
   assert.match(cold.stats.discoveryDeferred, /saved Thanda inventory/);
   assert.equal(await product('COLD-NEW'), undefined);
   assert.equal((await product(xs70)).price, '110.00');
+  assert.equal((await product(xs70)).name, savedXsName, 'an absent supplier title retains the known Store title');
+  assert.deepEqual((await product(xs70)).details.victronNameChange, nameChange);
+  assert.deepEqual((await product(xs70)).details.victronDescriptionChange, descriptionChange);
   assert.equal((await runStatus()).last_status, 'success');
 
   // Invalid current price evidence is a genuine source issue, but cannot erase
@@ -251,7 +282,7 @@ try {
   assert.equal((await product(xs70)).price, '110.00', 'a late product failure rolls back earlier upserts');
   assert.deepEqual(await evidence(), published, 'failed publication retains the previous complete catalogue snapshot');
   assert.equal((await runStatus()).last_status, 'failed');
-  console.log('PASS: actual Victron sync refreshes XS70 without quarterly files, gates discovery, preserves editorial/media data, bounds photo work, persists backoff/cooldowns and publishes complete evidence atomically. Local fake API only.');
+  console.log('PASS: Victron sync gates discovery, records names and description changes, preserves editorial/media data, bounds photo work, persists backoff/cooldowns and publishes complete evidence atomically. Local fake API only.');
 } finally {
   if (server.listening) await new Promise(resolve => server.close(resolve));
   await pool.end();

@@ -12,6 +12,7 @@ import { inventoryQuantity } from '../src/lib/inventory-scope.mjs';
 import { successorSkuFromDescription } from '../src/lib/victron-sku-family.mjs';
 import { prices } from '../src/lib/victron-pricing.mjs';
 import { isVictron120VOnly } from '../src/lib/victron-voltage.mjs';
+import { comparableVictronText, victronSupplierName } from '../src/lib/victron-product-text.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -118,6 +119,12 @@ function selectImageUrl(product) {
   return victronMediaFromExtended({ sku: product.sku, product_data: productData }, product.sku).image_url || '';
 }
 
+function observedTextChange(previous, current, observedAt) {
+  const before = comparableVictronText(previous, { voltageLabel: true });
+  const after = comparableVictronText(current, { voltageLabel: true });
+  return before && after && before !== after ? { previous, current, observedAt } : null;
+}
+
 function buildProduct(product, existing, observedAt, inventoryItem, inventoryObservedAt) {
   const productData = product.product_data || {};
   const verifiedPrice = prices(product);
@@ -127,7 +134,8 @@ function buildProduct(product, existing, observedAt, inventoryItem, inventoryObs
     ? Math.round((accountPrice / THANDA_DISCOUNT_FACTOR) * 100) / 100
     : apiRecommendedRetailExVat;
   const category = normalizeText(product.category || product.subcategory || productData.category, 'uncategorized');
-  const name = normalizeText(product.description || productData.name, product.sku);
+  const supplierName = victronSupplierName(product);
+  const name = normalizeText(supplierName, existing?.name || product.sku);
   const successorSku = successorSkuFromDescription(name);
   const imageUrl = selectImageUrl(product);
   const is120vAc = isVictron120VOnly(product);
@@ -189,9 +197,15 @@ function buildProduct(product, existing, observedAt, inventoryItem, inventoryObs
         allStockByWarehouse: product.all_stock_by_warehouse || null,
         supplierAvailability: details.supplierAvailability, supplierStockLabel: details.supplierStockLabel } };
   }
+  // The SKU is the display fallback for records without a known product name.
+  const sku = product.sku.trim().toUpperCase();
+  if (supplierName && existing && existing.name.trim().toUpperCase() !== sku && name.toUpperCase() !== sku) {
+    const change = observedTextChange(existing.name, name, observedAt);
+    if (change) details.victronNameChange = change;
+  }
 
   return {
-    sku: normalizeText(product.sku).toUpperCase(),
+    sku,
     supplier: 'victron',
     supplier_item_id: normalizeText(product.sku).toUpperCase(),
     name,
@@ -234,6 +248,7 @@ async function refreshMissingMedia(stats, catalogue) {
     try {
       stats.media.attempted++;
       const patch = victronMediaFromExtended(await fetchExtendedProduct(candidate.sku), candidate.sku);
+      const observedAt = new Date().toISOString();
       const client = await pool.connect();
       try {
         await client.query('BEGIN');
@@ -241,6 +256,8 @@ async function refreshMissingMedia(stats, catalogue) {
         // Recheck after downloading: an editor may have supplied a photo while
         // the request was in flight. Never replace that protected content.
         if (current && selectVictronMediaCandidates([current], new Map(), { limit: 1, refreshExisting: FETCH_EXTENDED }).length) {
+          const change = observedTextChange(current.details?.description, patch.details.description, observedAt);
+          if (change) patch.details.victronDescriptionChange = change;
           await client.query(`UPDATE products SET image_url=COALESCE(NULLIF($2,''),image_url),
             details=details || $3::jsonb,last_updated=NOW() WHERE supplier='victron' AND sku=$1`,
           [candidate.sku, patch.image_url || '', JSON.stringify(patch.details)]);

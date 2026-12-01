@@ -1,7 +1,9 @@
-import { localStockObservation, observationTime, supplierStockObservation } from './data-freshness.mjs';
+import { DATA_SOURCES, localStockObservation, observationTime, supplierStockObservation } from './data-freshness.mjs';
 import { activeStockReview } from './stock-review.mjs';
 import { stockSku } from './victron-sku-family.mjs';
 import { archiveCompletionRecorded } from './victron-catalogue-review.mjs';
+import { replacementContext, successorSkus } from './sku-successions.mjs';
+import { activeSupplierCatalogueReview, catalogueReviewEpisode } from './supplier-catalogue-review.mjs';
 
 const FUTURE_ALLOWANCE_MS = 300_000;
 export const CATALOGUE_STOCK_IMPORT_WAIT_MINUTES = 120;
@@ -14,12 +16,28 @@ export function confirmedCatalogueRemoval(product, now = new Date()) {
     && observedAt !== null && Date.parse(observedAt) <= new Date(now).getTime() + FUTURE_ALLOWANCE_MS;
 }
 
-export function supplierStockScope(sourceId, products, now = new Date()) {
+export function supplierStockScope(sourceId, products, now = new Date(), successions = [], catalogueProducts = products) {
   const activeProducts = [];
   const lifecycleItems = [];
+  const nowMs = new Date(now).getTime();
+  const renogyWindow = DATA_SOURCES.find(source => source.id === 'renogy').staleAfterMinutes * 60_000;
+  // Current availability is separate from the durable replacement decision.
+  // A late supplier update cannot erase a confirmed SKU relationship or ask
+  // staff to record it again. Never infer relationships from product names.
+  const currentRenogyCodes = new Set(sourceId === 'renogy' ? catalogueProducts.filter(product => {
+    const observed = Date.parse(observationTime(product.details?.catalogueObservedAt));
+    return product.supplier === 'renogy' && product.details?.cataloguePresent === true
+      && Number.isFinite(observed) && observed <= nowMs + FUTURE_ALLOWANCE_MS && nowMs - observed <= renogyWindow;
+  }).map(product => String(product.sku).trim().toUpperCase()) : []);
   for (const product of products.filter(row => row.supplier === sourceId)) {
     if (confirmedCatalogueRemoval(product, now)) {
-      lifecycleItems.push({ sku: product.sku, name: product.name || '', observedAt: observationTime(product.details.catalogueObservedAt) });
+      const relationships = sourceId === 'renogy' ? replacementContext(successions, sourceId, product.sku) : null;
+      const supplierReview = sourceId === 'renogy' ? activeSupplierCatalogueReview(product, now) : null;
+      const currentReplacements = sourceId === 'renogy'
+        ? successorSkus(successions, sourceId, product.sku).filter(sku => currentRenogyCodes.has(sku)) : [];
+      lifecycleItems.push({ sku: product.sku, name: product.name || '', observedAt: observationTime(product.details.catalogueObservedAt),
+        ...(sourceId === 'renogy' ? { ...relationships, currentReplacements, supplierReview, reviewEpisode: catalogueReviewEpisode(product),
+          reviewStatus: /** @type {'replacement-recorded'|'supplier-reply-recorded'|'supplier-confirmation'} */ (supplierReview ? 'supplier-reply-recorded' : relationships.replacedBy.length ? 'replacement-recorded' : 'supplier-confirmation') } : {}) });
     } else activeProducts.push(product);
   }
   return { activeProducts, lifecycleItems: lifecycleItems.sort((a, b) => a.sku.localeCompare(b.sku)) };
@@ -42,7 +60,7 @@ export function supplierLifecycleActions(sourceId, lifecycleItems, review, compl
   const absentArticles = new Set(lifecycleItems.map(item => stockSku(item.sku)));
   const pending = review.rows.filter(row => row.company === 'thanda-solar' && row.kind === 'archive'
     && absentArticles.has(stockSku(row.sku)) && !archiveCompletionRecorded(row, review.history, completed));
-  return { lifecycleActionCount: pending.length };
+  return { lifecycleActionCount: pending.length, lifecycleActionItems: pending.map(row => ({ sku: row.sku, name: row.name || row.sku })) };
 }
 
 /** Presentation only. Planning retains the unknown stock until the import. */

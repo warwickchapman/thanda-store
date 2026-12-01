@@ -44,7 +44,7 @@ export function parseRenogyCatalogueExport(csv, observedAt) {
 
 export function renogyCatalogueMembershipDetails(row) {
   return row.source === 'renogy-export' && observationTime(row.stockObservedAt) ? {
-    cataloguePresent: true, catalogueObservedAt: observationTime(row.stockObservedAt),
+    cataloguePresent: true, catalogueObservedAt: observationTime(row.stockObservedAt), catalogueAbsentSince: null,
   } : {};
 }
 
@@ -53,8 +53,12 @@ export function renogyCatalogueMembershipDetails(row) {
 // not proof of zero stock, discontinuation or a replacement article.
 export async function recordRenogyCatalogueMembership(db, rows, observedAt) {
   const catalogue = validCatalogueRows(rows, observedAt);
-  const result = await db.query(`UPDATE products SET details = COALESCE(details, '{}'::jsonb)
+  const result = await db.query(`UPDATE products SET details = (COALESCE(details, '{}'::jsonb) - 'catalogueAbsentSince')
     || jsonb_build_object('cataloguePresent', UPPER(TRIM(sku)) = ANY($1::text[]), 'catalogueObservedAt', $2::text)
+    || CASE WHEN UPPER(TRIM(sku)) = ANY($1::text[]) THEN '{}'::jsonb
+      ELSE jsonb_build_object('catalogueAbsentSince', CASE WHEN details->'cataloguePresent'='false'::jsonb
+        THEN COALESCE(NULLIF(details->>'catalogueAbsentSince',''), NULLIF(details->>'catalogueObservedAt',''), $2::text)
+        ELSE $2::text END) END
     WHERE supplier = 'renogy' RETURNING details->'cataloguePresent' AS present`, [catalogue.skus, catalogue.observedAt]);
   return {
     listed: catalogue.skus.length,
