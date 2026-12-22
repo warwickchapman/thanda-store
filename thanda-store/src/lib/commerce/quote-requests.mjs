@@ -1,25 +1,38 @@
 // Durable quote submission and local cache/outbox transaction. Hub owns Xero.
 export function validRequestId(value) { return typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value); }
 export class QuoteRequestLimitError extends Error {}
+function sendsQuotePdf(quote, context) {
+  // The setting is frozen when the customer submits. Older requests retain
+  // their receipt workflow, including when a missing notification is repaired.
+  return context.quotePdf === true && quote.Status === 'SENT';
+}
 export function quoteNotificationPayloads(quote, context) {
   const quoteNumber = String(quote.QuoteNumber || quote.QuoteID);
   const reference = String(quote.Reference || '');
   const common = `Company: ${context.companyName}\nQuote: ${quoteNumber}\nReference: ${reference}`;
+  const priced = sendsQuotePdf(quote, context);
+  const link = `${context.baseUrl}/accounts?quote=${encodeURIComponent(quote.QuoteID)}`;
+  const salesAction = priced
+    ? 'The Store has queued the priced PDF for the customer. Check delivery below before sending another copy.'
+    : 'Review the quote in Xero and contact the customer.';
   return {
     buyer: { from:'Thanda Store <sales@thanda.solar>',to:context.buyerEmail,
-      subject:`We received your Thanda Store quote request (${quoteNumber})`,
-      text:`Hello,\n\n${context.actingAdminEmail ? 'Thanda created this quote request on your behalf.' : 'Thank you for your quote request.'}\n${common}\n\n${context.actingAdminEmail ? 'Requested products' : 'You requested'}:\n${quote.LineItems.map(l=>`- ${l.Quantity} x ${l.Description}${l.ItemCode ? ` (${l.ItemCode})` : ''}`).join('\n')}\n\nThe Thanda sales team will send the final quotation shortly and confirm acceptance with you.\n\nVisit Thanda Store: ${context.baseUrl}\n\nRegards,\nThanda Sales` },
+      subject: priced ? `Your Thanda Solar quote ${quoteNumber}` : `We received your Thanda Store quote request (${quoteNumber})`,
+      text: priced
+        ? `Hello,\n\n${context.actingAdminEmail ? 'Thanda prepared this quote on your behalf.' : 'Thank you for requesting a quote.'} The attached PDF includes your prices and VAT.\n\n${common}\n\nSign in to view or accept your quote in Thanda Store.\n${link}\n\nRegards,\nThanda Sales`
+        : `Hello,\n\n${context.actingAdminEmail ? 'Thanda created this quote request on your behalf.' : 'Thank you for your quote request.'}\n${common}\n\n${context.actingAdminEmail ? 'Requested products' : 'You requested'}:\n${quote.LineItems.map(l=>`- ${l.Quantity} x ${l.Description}${l.ItemCode ? ` (${l.ItemCode})` : ''}`).join('\n')}\n\nThe Thanda sales team will send the final quotation shortly and confirm acceptance with you.\n\nVisit Thanda Store: ${context.baseUrl}\n\nRegards,\nThanda Sales` },
     sales: { from:'Thanda Store <sales@thanda.solar>',to:context.salesEmail,
       subject:`New Thanda Store quote ${quoteNumber} - ${context.companyName}`,
-      text:`${context.actingAdminEmail ? 'Thanda staff created a quote request on behalf of a customer' : 'A customer submitted a quote request'} from ${context.source === 'cart' ? 'their cart' : 'a copied quote'}.\n\n${common}\nPortal user: ${context.buyerEmail}${context.actingAdminEmail ? `\nActing administrator: ${context.actingAdminEmail}` : ''}\nXero status: ${quote.Status}\n\nReview the quote in Xero and contact the customer.\nNotification status: ${context.baseUrl}/admin/quote-requests` },
+      text:`${context.actingAdminEmail ? 'Thanda staff created a quote request on behalf of a customer' : 'A customer submitted a quote request'} from ${context.source === 'cart' ? 'their cart' : 'a copied quote'}.\n\n${common}\nPortal user: ${context.buyerEmail}${context.actingAdminEmail ? `\nActing administrator: ${context.actingAdminEmail}` : ''}\nXero status: ${quote.Status}\n\n${salesAction}\nNotification status: ${context.baseUrl}/admin/quote-requests` },
   };
 }
 // Call inside the request's local transaction. Missing audiences are mandatory;
 // existing jobs retain their payload, delivery state and provider history.
 export async function ensureQuoteNotifications(db, id, quote, context) {
   for (const [audience,payload] of Object.entries(quoteNotificationPayloads(quote,context))) {
-    await db.query(`INSERT INTO portal_quote_notifications(request_id,audience,email_payload)
-      VALUES($1,$2,$3::jsonb) ON CONFLICT(request_id,audience) DO NOTHING`,[id,audience,JSON.stringify(payload)]);
+    const state = audience === 'buyer' && sendsQuotePdf(quote, context) ? 'preparing' : 'pending';
+    await db.query(`INSERT INTO portal_quote_notifications(request_id,audience,email_payload,state)
+      VALUES($1,$2,$3::jsonb,$4) ON CONFLICT(request_id,audience) DO NOTHING`,[id,audience,JSON.stringify(payload),state]);
   }
 }
 function confirmedQuote(quote, contactId, expectedId) {
@@ -43,9 +56,10 @@ export async function recordQuoteRequest(pool, user, id, payload, context) {
       if (usage.rows[0].total >= 200 || usage.rows[0].customer >= 50) {
         throw new QuoteRequestLimitError('The daily quote request limit has been reached. Contact sales with your cart details.');
       }
+      const frozenContext = { ...context, quotePdf: payload.Quotes[0].Status === 'SENT' };
       await client.query(`INSERT INTO portal_quote_requests(id,user_id,contact_id,source,request_payload,context)
         VALUES($1,$2,$3,$4,$5::jsonb,$6::jsonb)`,
-      [id,user.id,user.xeroContactId,context.source,JSON.stringify(payload),JSON.stringify(context)]);
+        [id,user.id,user.xeroContactId,context.source,JSON.stringify(payload),JSON.stringify(frozenContext)]);
     }
     await client.query('COMMIT');
   } catch (error) {

@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { Check, ChevronLeft, ChevronRight, Copy, Download, ExternalLink, FileText, RefreshCw, Search } from 'lucide-react';
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { formatCurrency } from '@/lib/utils';
+import { quoteLoginPath } from '@/lib/auth/quote-login.mjs';
 
 type DocumentType = 'quote' | 'invoice' | 'credit_note';
 type CustomerDocument = {
@@ -98,6 +99,15 @@ function AccountsContent() {
       if (searchTerm) params.set('query', searchTerm);
       if (refresh) params.set('refresh', '1');
       const response = await fetch(`/api/account/documents?${params.toString()}`);
+      // An expired cookie can pass middleware. Only ask for a fresh login
+      // after the account API confirms the session is no longer valid.
+      if (response.status === 401 && sequence === loadSequence.current) {
+        const login = quoteLoginPath(focusedQuote);
+        if (login) {
+          window.location.replace(login);
+          return;
+        }
+      }
       const data = await accountResponse(response, 'Unable to load account documents. Please try Refresh again.');
       if (sequence !== loadSequence.current) return;
       setDocuments(data.documents || []);
@@ -221,7 +231,9 @@ function AccountsContent() {
             {savedHistoryDate && <p className={historyMessage ? 'mt-1' : ''}>Saved history as of {savedHistoryDate} SAST.</p>}
           </div>}
           {message && <p className="border-b border-zinc-300 bg-amber-50 px-4 py-3 text-sm text-zinc-800" role="status">{message}</p>}
-          {loading ? <p className="p-8 text-sm text-zinc-500">Loading account documents...</p> : loadFailed ? null : documents.length === 0 ? <p className="p-8 text-sm text-zinc-500">{partialHistory ? 'No saved documents in this view yet.' : 'No documents in this view.'}</p> : (
+          {loading ? <p className="p-8 text-sm text-zinc-500">Loading account documents...</p> : loadFailed ? null : documents.length === 0 ? <p className="p-8 text-sm text-zinc-500">
+            {partialHistory ? 'No saved documents in this view yet.' : focusedQuote && !searchTerm ? 'This quote is unavailable for this account. Check that you signed in with the correct email address.' : 'No documents in this view.'}
+          </p> : (
             <div className="divide-y divide-zinc-200">
               {documents.map((document) => (
                 <article key={`${document.type}-${document.id}`} className="grid gap-3 p-4 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:items-center">

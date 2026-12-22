@@ -36,6 +36,12 @@ export async function ensureCommerceSchema(pool, { dryRun = false } = {}) {
         next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT now(), status_checks INTEGER NOT NULL DEFAULT 0,
         updated_at TIMESTAMPTZ NOT NULL DEFAULT now(), UNIQUE(request_id,audience)
       );
+      CREATE TABLE IF NOT EXISTS portal_quote_pdf_attempts (
+        id BIGSERIAL PRIMARY KEY, notification_id BIGINT NOT NULL REFERENCES portal_quote_notifications(id) ON DELETE CASCADE,
+        started_at TIMESTAMPTZ NOT NULL DEFAULT now(), retry_at TIMESTAMPTZ
+      );
+      CREATE INDEX IF NOT EXISTS portal_quote_pdf_attempts_started ON portal_quote_pdf_attempts(started_at);
+      CREATE INDEX IF NOT EXISTS portal_quote_pdf_attempts_job ON portal_quote_pdf_attempts(notification_id);
       CREATE TABLE IF NOT EXISTS portal_notification_state (
         id BOOLEAN PRIMARY KEY DEFAULT true CHECK(id), next_allowed_at TIMESTAMPTZ,
         last_response JSONB NOT NULL DEFAULT '{}'::jsonb, updated_at TIMESTAMPTZ NOT NULL DEFAULT now()

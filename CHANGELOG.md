@@ -4,6 +4,9 @@ All notable production-facing changes are recorded here. This project does not y
 
 ## Unreleased
 
+- Customers now receive the priced Xero PDF and a sign-in link to their quote when the Store creates a `SENT` quote, including copies and quotes made on their behalf. The link survives sign-in and the confirmation page also opens the quote. Draft requests still receive an acknowledgement for Sales to follow up.
+- Sales can distinguish PDF delivery from a request receipt in Admin. The worker checks the customer’s access, retries temporary PDF problems separately from email delivery and flags failures for review. Existing requests and email history stay unchanged.
+
 - Victron catalogue review now shows differences between saved E-Order and Store names and descriptions, including the previous Store text after a supplier update has synced. New Xero descriptions start with `Victron` and spell out `<` as “before” and `>` as “after”. Existing descriptions can be reviewed and prepared as a company-specific Xero update CSV that accepts both Xero spellings of the cost-of-goods-sold heading.
 
 - Victron 120V-only models use the normal catalogue review flow. New Xero descriptions begin with `Victron *120V*`. Replenishment marks 120V products in the uploaded E-Order cart with a US flag, voltage label and pink row highlight.

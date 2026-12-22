@@ -28,7 +28,7 @@ export default function AdminSettingsPage() {
   }
 
   async function updateDraftsOnly(nextDraftsOnly: boolean) {
-    if (!nextDraftsOnly && !window.confirm('New client quote requests will be created as SENT quotes in Xero. Continue?')) return;
+    if (!nextDraftsOnly && !window.confirm('The Store will automatically email customers their priced PDF and a link to each new SENT quote. Continue?')) return;
     setSavingQuoteSetting(true);
     setQuoteError('');
     try {
@@ -60,6 +60,6 @@ export default function AdminSettingsPage() {
     {xeroError && <p role="alert" className="mb-4 rounded-md border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{xeroError} <button type="button" className="underline" onClick={() => void loadXeroStatus().catch((error) => setXeroError(error instanceof Error ? error.message : 'Failed to load Xero status.'))}>Retry</button></p>}
     {xeroStatus && <XeroStatusPanel xeroStatus={xeroStatus} onRefresh={() => void loadXeroStatus().catch((error) => setXeroError(error instanceof Error ? error.message : 'Failed to refresh Xero status.'))} />}
     {quoteError && <p role="alert" className="mb-4 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-800">{quoteError} <button type="button" className="underline" onClick={() => void loadQuoteSettings().catch((error) => setQuoteError(error instanceof Error ? error.message : 'Failed to load quote settings.'))}>Retry</button></p>}
-    {draftsOnly !== null && <section className="rounded-lg border border-zinc-200 bg-white p-4 shadow-sm"><div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center"><div><h2 className="font-bold">Quote creation</h2><p className="mt-1 text-sm text-zinc-600">{draftsOnly ? 'New client quote requests create DRAFT quotes in Xero.' : 'New client quote requests create SENT quotes in Xero.'}</p></div><label className="flex items-center gap-3 text-sm font-semibold"><input type="checkbox" checked={draftsOnly} disabled={savingQuoteSetting} onChange={(event) => void updateDraftsOnly(event.target.checked)} className="h-5 w-5 rounded border-zinc-300" />Send quotes as drafts only</label></div></section>}
+    {draftsOnly !== null && <section className="rounded-lg border border-zinc-200 bg-white p-4 shadow-sm"><div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center"><div><h2 className="font-bold">Quote creation</h2><p className="mt-1 text-sm text-zinc-600">{draftsOnly ? 'Xero saves a draft. Customers get a receipt and Sales sends the final quote.' : 'Xero marks new quotes SENT. The Store automatically emails the customer a priced PDF and a link to the quote.'}</p></div><label className="flex items-center gap-3 text-sm font-semibold"><input type="checkbox" checked={draftsOnly} disabled={savingQuoteSetting} onChange={(event) => void updateDraftsOnly(event.target.checked)} className="h-5 w-5 rounded border-zinc-300" />Create drafts only</label></div></section>}
   </div></main>;
 }

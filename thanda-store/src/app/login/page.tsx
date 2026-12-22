@@ -2,6 +2,7 @@
 
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useRef, useState } from 'react';
+import { quoteReturnPath } from '@/lib/auth/quote-login.mjs';
 
 const RESEND_COOLDOWN_SECONDS = 30;
 const OTP_LENGTH = 6;
@@ -12,6 +13,7 @@ export default function LoginPage() {
 
 function LoginForm() {
   const searchParams = useSearchParams();
+  const returnToQuote = quoteReturnPath(searchParams.get('next'));
   const [email, setEmail] = useState(() => searchParams.get('email') || '');
   const [password, setPassword] = useState('');
   const [otp, setOtp] = useState('');
@@ -69,7 +71,7 @@ function LoginForm() {
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Invalid login code');
-      window.location.href = '/';
+      window.location.replace(returnToQuote || '/');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Invalid login code');
     } finally {
@@ -84,7 +86,7 @@ function LoginForm() {
           <img src="/logos/logo_icon_color.png" alt="Thanda Store" className="h-11 w-11" />
           <div>
             <h1 className="text-xl font-bold">THANDA STORE</h1>
-            <p className="text-sm text-zinc-500">Dealer portal sign in</p>
+            <p className="text-sm text-zinc-500">{returnToQuote ? 'Sign in to view your quote' : 'Dealer portal sign in'}</p>
           </div>
         </div>
 

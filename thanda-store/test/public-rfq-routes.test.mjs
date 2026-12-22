@@ -3,6 +3,7 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import * as rfq from '../src/lib/commerce/public-rfq.mjs';
+import * as quoteLogin from '../src/lib/auth/quote-login.mjs';
 import { favouritesWindowStart } from '../src/lib/favourite-products.mjs';
 import { selectPublicProducts } from '../src/lib/commerce/public-storefront.mjs';
 
@@ -391,7 +392,7 @@ test('proxy headers cannot mint new anonymous identities unless trusted proxy ha
 
 test('only the quote form joins the public pages; the existing storefront still redirects guests to login', () => {
   const next = { next: () => Response.json({ next: true }), redirect: url => Response.redirect(url, 307) };
-  const middleware = evaluate('middleware.ts', { 'next/server': { NextResponse: next } }).default;
+  const middleware = evaluate('middleware.ts', { 'next/server': { NextResponse: next }, '@/lib/auth/quote-login.mjs': quoteLogin }).default;
   for (const cookie of ['', 'thanda_session=expired']) {
     assert.equal(middleware(new Request(`${origin}/request-quote`, { headers: { cookie } })).status, 200);
     for (const page of ['/login', '/forgot-password', '/set-password']) {
@@ -402,5 +403,23 @@ test('only the quote form joins the public pages; the existing storefront still 
     const response = middleware(new Request(`${origin}${path}`));
     assert.equal(response.status, 307, path);
     assert.equal(new URL(response.headers.get('location')).pathname, '/login');
+  }
+});
+
+test('signed-out quote links keep only the quote ID through login, while a session proceeds to Accounts', () => {
+  const next = { next: () => Response.json({ next: true }), redirect: url => Response.redirect(url, 307) };
+  const middleware = evaluate('middleware.ts', { 'next/server': { NextResponse: next }, '@/lib/auth/quote-login.mjs': quoteLogin }).default;
+  const path = `/accounts?quote=${id}`;
+  const link = `${origin}${path}&next=https://example.test&private=ignore`;
+  const guest = middleware(new Request(link));
+  assert.equal(guest.status, 307);
+  const location = new URL(guest.headers.get('location'));
+  assert.equal(location.origin, origin);
+  assert.equal(location.pathname, '/login');
+  assert.deepEqual([...location.searchParams], [['next', path]]);
+  assert.equal(quoteLogin.quoteReturnPath(location.searchParams.get('next')), path);
+  assert.equal(middleware(new Request(link, { headers: { cookie: 'thanda_session=active' } })).status, 200);
+  for (const value of [null, '/', '//example.test', 'https://example.test', '/admin', '/accounts?quote=bad', path + '#extra', path + '&other=x']) {
+    assert.equal(quoteLogin.quoteReturnPath(value), null);
   }
 });

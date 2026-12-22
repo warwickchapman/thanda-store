@@ -5,7 +5,8 @@ After=network-online.target
 [Service]
 Type=oneshot
 WorkingDirectory=/root/thanda-store/thanda-store
-EnvironmentFile=/etc/thanda-store-supplier.env
+EnvironmentFile=/etc/thanda-store-xero.env
 EnvironmentFile=/etc/thanda-store-notifications.env
+UnsetEnvironment=XERO_CATALOGUE_HUB_TOKEN XERO_TOKEN_FILE
 ExecStart=/usr/bin/node scripts/process-quote-notifications.mjs
 TimeoutStartSec=65

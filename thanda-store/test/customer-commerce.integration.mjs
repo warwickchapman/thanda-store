@@ -118,7 +118,8 @@ try {
  const repairedJobs=await notificationSnapshot(missingAll.requestId);
  assert.deepEqual(repairedJobs.map(job=>job.audience),['buyer','sales']);
  assert.deepEqual(repairedJobs.map(job=>job.email_payload.to),[context.buyerEmail,context.salesEmail]);
- assert.ok(repairedJobs.every(job=>job.state==='pending'&&job.attempts===0&&job.provider_id===null));
+ assert.deepEqual(repairedJobs.map(job=>job.state),['preparing','pending']);
+ assert.ok(repairedJobs.every(job=>job.attempts===0&&job.provider_id===null));
  assert.ok(repairedJobs.every(job=>job.email_payload.subject.includes(missingAll.savedQuote.QuoteNumber)));
  await resumeQuoteRequest(pool,user,missingAll.requestId,noCompletedHub);
  await resumeQuoteRequest(pool,user,missingAll.requestId,noCompletedHub);

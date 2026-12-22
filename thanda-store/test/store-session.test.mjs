@@ -5,8 +5,10 @@ import test from 'node:test';
 import ts from 'typescript';
 import * as jsx from 'react/jsx-runtime';
 import { renderToStaticMarkup } from 'react-dom/server';
+import * as quoteLogin from '../src/lib/auth/quote-login.mjs';
 
 const user = { id: 7, email: 'buyer@example.test', organisationName: 'Example company', role: 'buyer', apiEnabled: true };
+const quoteId = '00000000-1234-4000-8000-123456789abc';
 function load(file, dependencies, globals = {}) {
   const compiled = ts.transpileModule(readFileSync(new URL(file, import.meta.url), 'utf8'), {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true },
@@ -19,6 +21,59 @@ function load(file, dependencies, globals = {}) {
   } });
   return exports;
 }
+
+test('only successful OTP verification can open the requested quote and arbitrary redirects stay disabled', async () => {
+  const quote = `/accounts?quote=${quoteId}`;
+  const destination = [];
+  const params = new URLSearchParams({ next: quote });
+  let status = 401;
+  const { default: Login } = load('../src/app/login/page.tsx', {
+    '@/lib/auth/quote-login.mjs': quoteLogin,
+    'next/navigation': { useSearchParams: () => params },
+    react: { Suspense: 'fixture', useEffect() {}, useRef: () => ({}),
+      useState: initial => [initial === 'password' ? 'otp' : initial, () => {}] },
+  }, {
+    fetch: async path => {
+      assert.equal(path, '/api/auth/login/verify');
+      return Response.json({ ok: status === 200 }, { status });
+    },
+    window: { location: { replace: path => destination.push(path) } },
+  });
+  async function verify() {
+    const login = Login().props.children.type();
+    const form = login.props.children.props.children.find(child => child.type === 'form');
+    form.props.onSubmit({ preventDefault() {} });
+    await new Promise(setImmediate);
+  }
+  await verify();
+  assert.deepEqual(destination, []);
+  status = 200;
+  await verify();
+  params.set('next', '//example.test');
+  await verify();
+  assert.deepEqual(destination, [quote, '/']);
+});
+
+test('only an expired session on a quote link triggers login, never a missing quote or permission error', async () => {
+  const params = new URLSearchParams({ quote: quoteId });
+  const destination = [];
+  let status;
+  const { default: Accounts } = load('../src/app/accounts/page.tsx', {
+    '@/lib/auth/quote-login.mjs': quoteLogin, '@/lib/utils': {}, 'lucide-react': {}, 'next/link': {},
+    'next/navigation': { useSearchParams: () => params, useRouter: () => ({}) },
+    react: { Suspense: 'fixture', useCallback: fn => fn, useEffect: fn => fn(),
+      useRef: current => ({ current }), useState: initial => [initial, () => {}] },
+  }, {
+    URLSearchParams,
+    fetch: async () => Response.json({ documents: [] }, { status }),
+    window: { setTimeout: (fn, delay) => { if (!delay) fn(); }, location: { replace: path => destination.push(path) } },
+  });
+  for (status of [200, 403, 500, 401]) {
+    Accounts().props.children.type();
+    await new Promise(setImmediate);
+    assert.deepEqual(destination, status === 401 ? [quoteLogin.quoteLoginPath(quoteId)] : []);
+  }
+});
 
 function provider(responses, initialPath = '/') {
   let pathname = initialPath;
@@ -179,4 +234,33 @@ test('header distinguishes pending, unavailable and expired session details with
   const enquiry = header({ status: 'signed-in', user }, '/request-quote');
   assert(enquiry.includes('Trade sign in'));
   assert(!enquiry.includes(user.email));
+});
+
+test('quote confirmation shows the saved delivery mode, scoped link and actual mail state', async () => {
+  const row = { quote_id: quoteId, quote_payload: { QuoteNumber: 'QU-test', Status: 'SENT', Reference: 'Site 4' },
+    quote_pdf: 'true', state: 'preparing' };
+  const { default: Confirmation } = load('../src/app/quotes/confirmation/page.tsx', {
+    'next/link': { __esModule: true, default: 'a' },
+    'next/navigation': { redirect: assert.fail, notFound: assert.fail },
+    '@/lib/auth/server': { currentUser: async () => ({ ...user, xeroContactId: 'contact-1' }) },
+    '@/lib/db': { query: async (sql, params) => {
+      assert.match(sql, /r.contact_id=\$2/);
+      assert.deepEqual([...params], ['fixture', 'contact-1']);
+      return { rows: [row] };
+    } },
+    '@/lib/commerce/quote-requests.mjs': { validRequestId: () => true },
+  });
+  const render = async () => renderToStaticMarkup(await Confirmation({ searchParams: Promise.resolve({ requestId: 'fixture' }) }));
+  const preparing = await render();
+  assert.ok(preparing.includes('/accounts?quote=' + quoteId));
+  assert.match(preparing, /priced PDF is queued/);
+  assert.doesNotMatch(preparing, /final quotation shortly/);
+  row.state = 'failed';
+  assert.match(await render(), /could not confirm email delivery/);
+  row.state = 'delivered';
+  assert.match(await render(), /mail server accepted the quote email/);
+  row.quote_pdf = null;
+  assert.doesNotMatch(await render(), /priced PDF/);
+  row.quote_payload.Status = 'DRAFT';
+  assert.match(await render(), /final quotation shortly/);
 });

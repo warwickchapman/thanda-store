@@ -1,3 +1,6 @@
+import { fetchQuotePdf } from './quote-pdf.mjs';
+import { prepareNextQuotePdf, readyToSendBuyerEmail } from './quote-delivery.mjs';
+
 export function deliveryState(event) {
   if (['delivered','opened','clicked'].includes(event)) return 'delivered';
   if (['bounced','failed','complained','suppressed'].includes(event)) return 'failed';
@@ -12,17 +15,18 @@ export async function runNotificationQueues(pool, { runner = runNotifications, n
   const idle = new Set(exists.rows[0].ready ? [] : ['guest']);
   const result = { quote: { calls: 0 }, guest: { calls: 0 } };
   const schedule = [...Array.from({ length: 4 }, () => ['quote', 'guest']).flat(), ...Array(12).fill('quote')];
-  for (const queue of schedule) {
+  for (const [turn, queue] of schedule.entries()) {
     if (now() >= deadlineAt) break;
     if (idle.has(queue)) continue;
-    const work = await runner(pool, { queue, maxCalls: 1, deadlineAt, now });
+    const work = await runner(pool, { queue, maxCalls: 1, deadlineAt, now, preparePdf: turn === 0 });
     result[queue].calls += work.calls;
     if (!work.calls) idle.add(queue);
   }
   return result;
 }
 
-export async function runNotifications(pool, { fetcher = fetch, pause = ms => new Promise(r => setTimeout(r,ms)), now = () => Date.now(), queue = 'quote', maxCalls = 20, deadlineAt } = {}) {
+export async function runNotifications(pool, { fetcher = fetch, fetchPdf = fetchQuotePdf, preparePdf = true,
+  pause = ms => new Promise(r => setTimeout(r,ms)), now = () => Date.now(), queue = 'quote', maxCalls = 20, deadlineAt } = {}) {
   if (!['quote','guest'].includes(queue)) throw new Error('Unknown notification queue.');
   const table = queue === 'guest' ? 'guest_quote_notifications' : 'portal_quote_notifications';
   const budget = Math.max(0, Math.min(20, Number(maxCalls) || 0));
@@ -39,6 +43,11 @@ export async function runNotifications(pool, { fetcher = fetch, pause = ms => ne
     while (calls < budget && now() < deadline) {
       const state = await db.query('SELECT next_allowed_at FROM portal_notification_state WHERE id=true');
       if (state.rows[0]?.next_allowed_at && new Date(state.rows[0].next_allowed_at).getTime()>now()) break;
+      if (queue === 'quote' && preparePdf && deadline - now() >= 22000) {
+        preparePdf = false;
+        await prepareNextQuotePdf(db, fetchPdf);
+        if (now() >= deadline) break;
+      }
       const result = await db.query(`SELECT * FROM ${table} WHERE state IN ('pending','accepted')
         AND next_attempt_at<=now() ORDER BY next_attempt_at,id LIMIT 1`);
       const job = result.rows[0];
@@ -52,6 +61,7 @@ export async function runNotifications(pool, { fetcher = fetch, pause = ms => ne
         await db.query(`UPDATE ${table} SET state='unconfirmed',last_error='Email accepted; delivery could not be confirmed.',updated_at=now() WHERE id=$1`,[job.id]);
         continue;
       }
+      if (sending && queue === 'quote' && job.audience === 'buyer' && !await readyToSendBuyerEmail(db, job)) continue;
       await db.query(`UPDATE ${table} SET attempts=attempts+$2,status_checks=status_checks+$3,
         first_attempt_at=COALESCE(first_attempt_at,now()),next_attempt_at=now()+interval '2 minutes' WHERE id=$1`,[job.id,sending?1:0,sending?0:1]);
       calls++;

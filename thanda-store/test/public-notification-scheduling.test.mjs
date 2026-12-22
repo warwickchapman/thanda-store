@@ -35,6 +35,8 @@ function harness({ guestReady = true, elapsedPerCall = 0, idle = [], lookupElaps
   const runner = async (receivedPool, options) => {
     assert.equal(receivedPool, pool);
     assert.equal(options.maxCalls, 1);
+    assert.equal(options.preparePdf, invocations.length === 0 && options.queue === 'quote',
+      'Only the first quote turn may prepare one PDF in a run.');
     assert.equal(options.now, now);
     assert.equal(options.deadlineAt, start + 45_000, 'Every queue turn must share the original deadline.');
     assert.ok(clock < options.deadlineAt, 'No worker may start at or after the deadline.');

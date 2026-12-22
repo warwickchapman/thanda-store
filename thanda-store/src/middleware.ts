@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { quoteLoginPath } from '@/lib/auth/quote-login.mjs';
 
 export default function middleware(request: Request) {
   const url = new URL(request.url);
@@ -10,6 +11,10 @@ export default function middleware(request: Request) {
   }
 
   if (!hasSession) {
+    if (url.pathname === '/accounts') {
+      const quoteLogin = quoteLoginPath(url.searchParams.get('quote'));
+      if (quoteLogin) return NextResponse.redirect(new URL(quoteLogin, request.url));
+    }
     const loginUrl = new URL('/login', request.url);
     loginUrl.searchParams.set('next', url.pathname);
     return NextResponse.redirect(loginUrl);
