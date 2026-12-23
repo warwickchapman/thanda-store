@@ -2,10 +2,11 @@ import { NextResponse } from 'next/server';
 import { currentUser } from '@/lib/auth/server';
 import { hubStatus } from '@/lib/xero/hub.mjs';
 import { XERO_SCOPES } from '@/lib/xero/oauth';
+import { allowanceObservation } from '@/lib/xero/allowance.mjs';
 export const dynamic = 'force-dynamic';
 export async function GET() {
   const user = await currentUser();
-  if (!user || user.role !== 'admin') return NextResponse.json({ error: 'Admin access required' }, { status: 403 });
+  if (!user || user.role !== 'admin' || user.impersonatedBy) return NextResponse.json({ error: 'Admin access required' }, { status: 403 });
   try {
     const status = await hubStatus();
     const requiredScopes = XERO_SCOPES.split(/\s+/);
@@ -16,9 +17,7 @@ export async function GET() {
       expiresAt: status.expires_at, requiredScopes, grantedScopes, missingScopes,
       reconnectRequired: !status.connected || missingScopes.length > 0,
       webhookConfigured: Boolean(process.env.XERO_WEBHOOK_KEY), streams: status.streams,
-      usage: status.budget ? { day_limit_remaining: status.budget.day_remaining,
-        minute_limit_remaining: status.budget.minute_remaining, next_allowed_at: status.budget.blocked_until,
-        rate_limit_problem: status.budget.limit_problem, observed_at: status.budget.observed_at, source: 'Xero Hub' } : null,
+      usage: allowanceObservation(status.budget),
       usageToday: { callsObserved: status.by_source.reduce((sum, row) => sum + row.calls, 0), bySource: status.by_source },
     }, { headers: { 'Cache-Control': 'no-store' } });
   } catch {

@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 import { ImpersonationBanner } from '@/components/impersonation-banner';
 import { StoreHeader, StoreSearchProvider } from '@/components/store-search';
-import { SupplierAuthBanner } from '@/components/supplier-auth-banner';
+import { AdminAlerts } from '@/components/supplier-auth-banner';
 import { StoreSessionProvider } from '@/components/store-session';
 
 export const metadata: Metadata = {
@@ -17,7 +17,15 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" className="h-full antialiased">
-      <body className="min-h-full flex flex-col"><StoreSessionProvider><ImpersonationBanner /><StoreSearchProvider><StoreHeader /><SupplierAuthBanner />{children}</StoreSearchProvider></StoreSessionProvider></body>
+      <body className="min-h-full flex flex-col">
+        <StoreSessionProvider>
+          <ImpersonationBanner />
+          <StoreSearchProvider>
+            <StoreHeader />
+            <AdminAlerts>{children}</AdminAlerts>
+          </StoreSearchProvider>
+        </StoreSessionProvider>
+      </body>
     </html>
   );
 }

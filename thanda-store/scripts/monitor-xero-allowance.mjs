@@ -5,6 +5,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { hubStatus } from '../src/lib/xero/hub.mjs';
+import { publishAllowance } from '../src/lib/xero/allowance-snapshot.mjs';
 
 const ALERT_FILE = process.env.CODEX_ALERT_FILE || path.resolve(process.cwd(), '../runtime/CODEX_ALERTS.md');
 const WARNING_REMAINING = 300;
@@ -55,6 +56,11 @@ async function main() {
       : '- No source history recorded for the current SAST day.';
     await writeAlert(`# Codex Production Alerts\n\nStatus: **${level}**\nChecked: ${timestamp}\n\n${message}\n\n## Latest Xero observation\n\n- Observed: ${current?.observed_at || 'none'}\n- Source: ${current?.source || 'unknown'}\n- Remaining today: ${Number.isFinite(remaining) ? remaining : 'unknown'}\n- Remaining this minute: ${current?.minute_limit_remaining ?? 'unknown'}\n- Retry after: ${current?.next_allowed_at || 'none'}\n\n## Today by source\n\n${sourceSummary}\n\n## Required Codex action\n\nWhen status is WARNING or CRITICAL, do not add, retry, or manually trigger Xero work until the source has been investigated and the allowance is safe.\n`);
     console.log(`Wrote ${ALERT_FILE}: ${level}`);
+    // Keep the operational alert independent of the Admin display.
+    await publishAllowance(status.budget).catch(() => {
+      console.error('Unable to publish the Admin Xero allowance snapshot.');
+      process.exitCode = 1;
+    });
   }
 }
 

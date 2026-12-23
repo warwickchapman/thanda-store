@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { AdminMenu } from './admin-menu';
 import { useCustomerView, ViewAsCustomer } from './customer-view';
+import type { XeroObservation } from './xero-usage';
 
 export type AdminUser = {
   id: number;
@@ -91,15 +92,7 @@ export type XeroStatus = {
   missingScopes: string[];
   reconnectRequired: boolean;
   webhookConfigured: boolean;
-  usage: {
-    day_limit_remaining: number | null;
-    minute_limit_remaining: number | null;
-    rate_limit_problem: string | null;
-    retry_after_seconds: number | null;
-    next_allowed_at: string | null;
-    source: string | null;
-    observed_at: string;
-  } | null;
+  usage: XeroObservation | null;
   usageToday?: {
     callsObserved: number;
     bySource: Array<{ source: string | null; calls: number; lowest_remaining: number | null }>;
@@ -237,17 +230,11 @@ export function XeroStatusPanel({
               ? 'Connected with the required contact and organisation permissions.'
               : `Reconnect is required${xeroStatus.missingScopes.length ? ` for: ${xeroStatus.missingScopes.join(', ')}` : ''}.`}
           </p>
-          {xeroStatus.usage && (
-            <p className="mt-2 text-xs font-medium">
-              Xero API allowance: {xeroStatus.usage.day_limit_remaining ?? 'unknown'} calls left today; {xeroStatus.usage.minute_limit_remaining ?? 'unknown'} this minute. Last observed {new Date(xeroStatus.usage.observed_at).toLocaleString()} by {xeroStatus.usage.source || 'Xero sync'}.
-              {xeroStatus.usage.next_allowed_at && ` Daily limit reached; next attempt after ${new Date(xeroStatus.usage.next_allowed_at).toLocaleString()}.`}
-            </p>
-          )}
           {xeroStatus.usageToday && (
             <p className="mt-2 text-xs font-medium">
-              Today&apos;s observed Xero calls: {xeroStatus.usageToday.callsObserved || 0}
+              Hub requests by source today · {xeroStatus.usageToday.callsObserved ?? 'unknown'}
               {xeroStatus.usageToday.bySource.length
-                ? ` (${xeroStatus.usageToday.bySource.map((entry) => `${entry.source || 'unknown'}: ${entry.calls}`).join('; ')})`
+                ? ` (${xeroStatus.usageToday.bySource.map((entry) => `${entry.source || 'unknown'} ${entry.calls}`).join(' · ')})`
                 : '. The source ledger will begin recording with the next Xero response.'}
             </p>
           )}

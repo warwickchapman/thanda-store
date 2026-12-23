@@ -10,6 +10,8 @@ All notable production-facing changes are recorded here. This project does not y
 - On phones, the catalogue keeps the menu and cart within reach as you scroll. Choose a brand, use **Filters**, and type a quantity directly in the cart or adjust it one unit at a time. Accounts shows document actions together on each card.
 - Inventory planning, inbound deliveries, minimums and Victron catalogue review now have labelled phone layouts. Replenishment has a visible product search, touch sorting and expandable stock, target and pricing details. Data health and product editing also fit narrow screens.
 
+- Signed-in administrators see an amber warning when Thanda uses 75% of its daily Xero allowance and a red warning at 90%. **Admin > Settings** shows the percentage used, calls remaining, last observation and any recorded pause. The existing monitor supplies the readings without extra Xero calls. Buyers and administrators working in customer view do not see these alerts.
+
 - Customers now receive the priced Xero PDF and a sign-in link to their quote when the Store creates a `SENT` quote, including copies and quotes made on their behalf. The link survives sign-in and the confirmation page also opens the quote. Draft requests still receive an acknowledgement for Sales to follow up.
 - Sales can distinguish PDF delivery from a request receipt in Admin. The worker checks the customer’s access, retries temporary PDF problems separately from email delivery and flags failures for review. Existing requests and email history stay unchanged.
 
