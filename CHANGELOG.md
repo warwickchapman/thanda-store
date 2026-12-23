@@ -4,6 +4,11 @@ All notable production-facing changes are recorded here. This project does not y
 
 ## Unreleased
 
+- The Store now fits phone screens across the catalogue, sign-in, enquiries, accounts, quote copying, API access and administration. Product names, long customer addresses and references wrap. Larger form controls reduce unwanted zoom when typing on iPhones.
+- User managers can tap **View as customer** from the Store, search immediately, and start from Users, Companies or a buyer’s details. A pinned banner identifies both accounts and keeps **Return to admin** available through quote confirmation. The cart identifies the customer before submission. Password and setup email actions now ask for confirmation.
+- On phones, the catalogue keeps the menu and cart within reach as you scroll. Choose a brand, use **Filters**, and type a quantity directly in the cart or adjust it one unit at a time. Accounts shows document actions together on each card.
+- Inventory planning, inbound deliveries, minimums and Victron catalogue review now have labelled phone layouts. Replenishment has a visible product search, touch sorting and expandable stock, target and pricing details. Data health and product editing also fit narrow screens.
+
 - Customers now receive the priced Xero PDF and a sign-in link to their quote when the Store creates a `SENT` quote, including copies and quotes made on their behalf. The link survives sign-in and the confirmation page also opens the quote. Draft requests still receive an acknowledgement for Sales to follow up.
 - Sales can distinguish PDF delivery from a request receipt in Admin. The worker checks the customer’s access, retries temporary PDF problems separately from email delivery and flags failures for review. Existing requests and email history stay unchanged.
 

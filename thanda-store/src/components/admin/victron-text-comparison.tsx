@@ -18,7 +18,7 @@ type TextRow = VictronTextChanges & {
 export function VictronTextComparison({ rows, store }: { rows: TextRow[]; store: boolean }) {
   if (!rows.length) return <p className="rounded border bg-white p-4 text-sm">No matching text differences in the saved comparison.</p>;
   return <div className="overflow-x-auto rounded border bg-white">
-    <table className="w-full min-w-[650px] table-fixed text-left text-sm">
+    <table className="inventory-table w-full min-w-[650px] table-fixed text-left text-sm">
       <thead><tr className="border-b">
         <th scope="col" className="w-32 p-3">SKU</th>
         <th scope="col" className="w-40 p-3">Field</th>
@@ -46,12 +46,12 @@ export function VictronTextComparison({ rows, store }: { rows: TextRow[]; store:
               {row.replaces.length > 0 && <p className="break-words text-xs font-normal">Replaces {row.replaces.join(', ')}</p>}
               {row.replacedBy.length > 0 && <p className="break-words text-xs font-normal">Replaced by {row.replacedBy.join(', ')}</p>}
             </th>}
-            <th scope="row" className="p-3 font-medium">
+            <th scope="row" className="p-3 font-medium max-lg:bg-zinc-50">
               {field.label}
               {field.syncedAt && <p className="mt-1 text-xs font-normal text-zinc-600">Synced {new Date(field.syncedAt).toLocaleDateString('en-ZA', { timeZone: 'Africa/Johannesburg' })}</p>}
             </th>
-            <td className="whitespace-pre-line break-words p-3">{field.left}</td>
-            <td className="whitespace-pre-line break-words p-3">
+            <td data-label={store ? 'E-Order' : 'Current Xero description'} className="inventory-wide whitespace-pre-line break-words p-3">{field.left}</td>
+            <td data-label={store ? 'Store' : 'Proposed Xero description'} className="inventory-wide whitespace-pre-line break-words p-3">
               {field.syncedAt && <span className="block text-xs font-medium text-zinc-600">Previous Store text</span>}
               {field.right}
             </td>

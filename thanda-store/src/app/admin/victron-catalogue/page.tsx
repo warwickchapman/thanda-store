@@ -130,23 +130,23 @@ export default function VictronCatalogue() {
   const supportsBatch = kind === 'price' || isNew || isSelling;
   const selectableRows = rows.filter(r => !r.reason && !r.reviewBlocker);
   const selectedRows = rows.filter(r => selected.includes(r.fingerprint));
-  const button = 'rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm font-semibold disabled:opacity-50';
+  const button = 'min-w-0 max-w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm font-semibold disabled:opacity-50';
   return <main className="min-h-screen bg-zinc-50 p-4 text-zinc-950"><div className="mx-auto max-w-6xl space-y-5">
-    <header className="flex justify-between gap-3"><h1 className="text-2xl font-bold">Victron catalogue review</h1><AdminMenu /></header>
+    <header className="flex flex-wrap items-center justify-between gap-3"><h1 className="text-2xl font-bold">Victron catalogue review</h1><AdminMenu /></header>
     <p className="text-sm">Purchase costs: Thanda uses E-Order cost; Sensible uses E-Order ZAR list less 40%. Proposed selling prices use catalogue list. All prices exclude VAT.</p>
     <p className="text-sm text-zinc-600">Daily checks compare saved prices and product text. New Xero items start at list selling price with no stock balance.</p>
     <div className="flex flex-wrap gap-3"><button className={button} disabled={busy} onClick={() => action({ action: 'refresh' })}>Compare saved records</button></div>
     <p className="text-xs">Last check: {data?.checked_at ? new Date(data.checked_at).toLocaleString('en-ZA') : 'Not yet run'}. Supplier observation: {data?.observed_at ? new Date(data.observed_at).toLocaleString('en-ZA') : 'Unavailable'}.</p>
     {(error || data?.error || stale) && <p role="alert" className="rounded border border-amber-300 bg-amber-50 p-3">{error || data?.error || 'Daily check is overdue or has not run. Apply actions require fresh evidence.'}</p>}
     {message && <p role="status" className="rounded bg-green-50 p-3">{message}</p>}
-    <div className="flex flex-wrap gap-3">
+    <div className="grid grid-cols-1 gap-3 sm:flex sm:flex-wrap">
       {!isStoreText && <select aria-label="Company" className={button} disabled={busy} value={company} onChange={e => { followLinkedCategory.current = false; setCompany(e.target.value); setArchiveFilter('all'); resetSelection(); }}><option value="thanda-solar">Thanda ({data?.counts?.['thanda-solar']?.total ?? '…'})</option><option value="sensible-solar">Sensible ({data?.counts?.['sensible-solar']?.total ?? '…'})</option></select>}
       <select aria-label="Change type" className={button} disabled={busy} value={kind} onChange={e => { followLinkedCategory.current = false; setKind(e.target.value); setArchiveFilter('all'); resetSelection(); }}>
         {changeTypes.map(([key,label]) => <option key={key} value={key}>{label} ({counts?.[key] ?? '…'})</option>)}
         {textChangeTypes.map(([key,label]) => <option key={key} value={key}>{label} ({data ? (key === 'store-text' ? storeTextRows.length : xeroTextRows.length) : '…'})</option>)}
       </select>
       {isArchive && <select aria-label="Archive status" className={button} disabled={busy} value={archiveFilter} onChange={e => { followLinkedCategory.current = false; setArchiveFilter(e.target.value); resetSelection(); }}>{[['all','All pending checks'],...Object.entries(archiveLabels)].map(([key,label]) => <option key={key} value={key}>{label} ({companyRows.filter(r => r.kind === 'archive' && (key === 'all' || archiveState(r).status === key)).length})</option>)}</select>}
-      <input aria-label="Find product" disabled={busy} className="rounded border px-3 py-2" placeholder="Find SKU or description" value={query} onChange={e => { followLinkedCategory.current = false; setQuery(e.target.value); resetSelection(); }} />
+      <input aria-label="Find product" disabled={busy} className="min-w-0 rounded border px-3 py-2" placeholder="Find SKU or description" value={query} onChange={e => { followLinkedCategory.current = false; setQuery(e.target.value); resetSelection(); }} />
     </div>
     {!isArchive && !isStoreText && !isXeroText && (counts?.archive ?? 0) > 0 && <div className="flex flex-wrap items-center justify-between gap-3 rounded border border-zinc-200 bg-white p-3 text-sm">
       <p>Archive candidates are separate from the company total above.</p>
@@ -182,9 +182,8 @@ export default function VictronCatalogue() {
     {isStoreText && <p className="text-sm text-zinc-600">Compare saved E-Order and Store text by SKU. Differences already applied by the Store sync show the previous Store text.</p>}
     {isXeroText && xeroTextRows.some(row => row.xeroSalesDescription || row.xeroPurchaseDescription) &&
       <VictronXeroDescriptionCsv company={company} disabled={busy || stale || Boolean(data?.error)} />}
-    {(isSelling || isArchive || isStoreText || isXeroText) && <p className="text-xs text-zinc-600 sm:hidden">Scroll the table sideways to see all columns.</p>}
     {isStoreText || isXeroText ? <VictronTextComparison rows={rows.slice(0, limit)} store={isStoreText} />
-      : <div className={`overflow-x-auto rounded border bg-white ${isSelling ? '[overflow-anchor:none]' : ''}`}><table className={`w-full text-left text-sm ${isSelling ? 'min-w-[900px]' : isArchive ? 'min-w-[760px]' : ''}`}>
+      : <div className={`overflow-x-auto rounded border bg-white ${isSelling ? '[overflow-anchor:none]' : ''}`}><table className={`inventory-table w-full text-left text-sm ${isSelling ? 'min-w-[900px]' : isArchive ? 'min-w-[760px]' : ''}`}>
       <thead><tr className="border-b">
         <th className="p-3">Product</th>
         {isReview ? <><th className="p-3 whitespace-nowrap">ZA stock</th><th className="p-3">Review status</th></>
@@ -196,26 +195,28 @@ export default function VictronCatalogue() {
       </tr></thead>
       <tbody>{rows.slice(0,limit).map(r => <tr key={r.fingerprint} className="border-b align-top">
         <td className="p-3">
-          {supportsBatch && !r.reason && !r.reviewBlocker && <input type="checkbox" aria-label={`Select ${r.sku}`} className="mr-2" checked={selected.includes(r.fingerprint)} disabled={busy || stale || Boolean(data?.error) || (!selected.includes(r.fingerprint) && selected.length >= 50)} onChange={e => { setSelected(e.target.checked ? [...selected,r.fingerprint] : selected.filter(f => f !== r.fingerprint)); setConfirmBatch(false); }} />}
-          <b>{r.sku}</b><p>{r.name}</p>
+          {supportsBatch && !r.reason && !r.reviewBlocker ? <label className="inline-flex cursor-pointer items-center"><input type="checkbox" aria-label={`Select ${r.sku}`} className="mr-3 size-5 align-middle lg:size-4" checked={selected.includes(r.fingerprint)} disabled={busy || stale || Boolean(data?.error) || (!selected.includes(r.fingerprint) && selected.length >= 50)} onChange={e => { setSelected(e.target.checked ? [...selected,r.fingerprint] : selected.filter(f => f !== r.fingerprint)); setConfirmBatch(false); }} /><b>{r.sku}</b></label> : <b>{r.sku}</b>}
+          <p>{r.name}</p>
           {r.listSource === 'calculated' && <p className="text-xs text-zinc-600">List calculated: E-Order cost ÷ 0.525</p>}
           {r.replaces.length > 0 && <p className="text-xs">Replaces {r.replaces.join(', ')}</p>}
           {r.replacedBy.length > 0 && <p className="text-xs">Replaced by {r.replacedBy.join(', ')}</p>}
         </td>
         {isReview ? <>
-          <td className="p-3 whitespace-nowrap">{r.zaStock ?? 'Unknown'}</td>
-          <td className="p-3">
+          <td data-label="ZA stock" className="p-3 whitespace-nowrap">{r.zaStock ?? 'Unknown'}</td>
+          <td data-label="Review status" className="p-3">
             <span className={`inline-block rounded px-2 py-1 text-xs font-semibold ${needsReview(r) ? 'bg-amber-50 text-amber-900' : 'bg-zinc-100 text-zinc-600'}`}>{r.ignoredUntil ? `Ignored until ${reviewDate(r.ignoredUntil)}` : needsReview(r) ? 'Review candidate' : 'Silenced'}</span>
             <p className="mt-1 text-xs text-zinc-600">{r.ignoredUntil ? 'Not counted' : needsReview(r) ? 'ZA stock available · Counted' : r.zaStock == null ? 'ZA stock unknown · Not counted' : 'No ZA stock · Not counted'}</p>
           </td>
         </> : isArchive ? <>
-          <td className="p-3 whitespace-nowrap">{r.stock ?? 'Unknown'}<p className="text-xs text-zinc-600">{r.stockTracked === true ? 'Tracked in Xero' : r.stockTracked === false ? 'Untracked in Xero' : 'Tracking unknown'}</p></td>
-          <td className="p-3"><span className={`inline-block rounded px-2 py-1 text-xs font-semibold ${archiveState(r).ready ? 'bg-amber-50 text-amber-900' : 'bg-zinc-100 text-zinc-600'}`}>{archiveState(r).label}</span></td>
+          <td data-label="Company stock" className="p-3 whitespace-nowrap">{r.stock ?? 'Unknown'}<p className="text-xs text-zinc-600">{r.stockTracked === true ? 'Tracked in Xero' : r.stockTracked === false ? 'Untracked in Xero' : 'Tracking unknown'}</p></td>
+          <td data-label="Archive status" className="p-3"><span className={`inline-block rounded px-2 py-1 text-xs font-semibold ${archiveState(r).ready ? 'bg-amber-50 text-amber-900' : 'bg-zinc-100 text-zinc-600'}`}>{archiveState(r).label}</span></td>
         </> : isNew ? <>
-          <td className="p-3 whitespace-nowrap">{money(r.proposed)}</td><td className="p-3 whitespace-nowrap">{money(r.list)}</td>
+          <td data-label="Purchase cost" className="p-3 whitespace-nowrap">{money(r.proposed)}</td>
+          <td data-label="Initial selling price" className="p-3 whitespace-nowrap">{money(r.list)}</td>
         </> : <>
-          <td className="p-3 whitespace-nowrap">{money(r.previous)}</td><td className="p-3 whitespace-nowrap">{money(r.proposed)}</td>
-          <td className="p-3">{r.previous != null && r.proposed != null ? `${money(r.proposed-r.previous)}${r.previous > 0 ? ` (${((r.proposed/r.previous-1)*100).toFixed(1)}%)` : ''}` : '—'}</td>
+          <td data-label={isSelling ? 'Xero selling price' : 'Current cost'} className="p-3 whitespace-nowrap">{money(r.previous)}</td>
+          <td data-label={isSelling ? 'Catalogue list price' : 'Proposed cost'} className="p-3 whitespace-nowrap">{money(r.proposed)}</td>
+          <td data-label={isSelling ? 'Difference' : 'Change'} className="inventory-wide p-3">{r.previous != null && r.proposed != null ? `${money(r.proposed-r.previous)}${r.previous > 0 ? ` (${((r.proposed/r.previous-1)*100).toFixed(1)}%)` : ''}` : '—'}</td>
         </>}
         <td className="p-3 max-w-sm">
           {isReview ? <div className="space-y-2">

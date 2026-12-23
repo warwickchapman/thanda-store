@@ -318,12 +318,12 @@ export default function VictronInboundPage() {
               physically received.
             </p>
           </div>
-          <Link href="/" className="text-sm font-semibold text-zinc-700">
+          <Link href="/" className="inline-flex min-h-11 shrink-0 items-center text-sm font-semibold text-zinc-700">
             Back to store
           </Link>
         </div>
         <nav
-          className="mb-6 flex gap-1 border-b border-zinc-200"
+          className="inventory-tabs mb-6 flex flex-wrap gap-1 border-b border-zinc-200"
           aria-label="Inventory planning"
         >
           <Link
@@ -332,7 +332,7 @@ export default function VictronInboundPage() {
           >
             Replenishment
           </Link>
-          <span className="border-b-2 border-zinc-950 px-4 py-2 text-sm font-bold">
+          <span aria-current="page" className="border-b-2 border-zinc-950 px-4 py-2 text-sm font-bold">
             Inbound
           </span>
           <Link
@@ -360,7 +360,7 @@ export default function VictronInboundPage() {
         )}
 
         <section className="mb-8 rounded-lg border border-sky-200 bg-sky-50 p-4 shadow-sm">
-          <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+          <div className="flex flex-col justify-between gap-3 lg:flex-row lg:items-center">
             <div>
               <h2 className="text-lg font-bold text-sky-950">
                 Victron shipment and backorder sync
@@ -382,7 +382,7 @@ export default function VictronInboundPage() {
                 </p>
               )}
             </div>
-            <div className="flex shrink-0 gap-2">
+            <div className="grid grid-cols-1 gap-2 sm:flex sm:shrink-0">
               <button
                 type="button"
                 onClick={() => void clearAllBackorders()}
@@ -397,7 +397,7 @@ export default function VictronInboundPage() {
                 type="button"
                 onClick={() => void syncVictron()}
                 disabled={syncing || clearingBackorder !== null}
-                className="inline-flex h-10 items-center gap-2 rounded-md bg-sky-950 px-4 text-sm font-semibold text-white disabled:opacity-60"
+                className="inline-flex h-10 items-center justify-center gap-2 rounded-md bg-sky-950 px-4 text-sm font-semibold text-white disabled:opacity-60"
               >
                 <RefreshCw className={`h-4 w-4 ${syncing ? "animate-spin" : ""}`} />
                 {syncing ? "Synchronizing" : "Sync Victron"}
@@ -407,7 +407,7 @@ export default function VictronInboundPage() {
         </section>
 
         <section>
-          <div className="mb-3 flex items-center justify-between">
+          <div className="mb-3 flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
             <div>
               <h2 className="text-lg font-bold">Expected orders</h2>
               <p className="text-sm text-zinc-500">
@@ -426,7 +426,7 @@ export default function VictronInboundPage() {
                   ),
                 )
               }
-              className="inline-flex h-9 items-center gap-2 rounded-md border border-zinc-300 bg-white px-3 text-sm font-semibold"
+              className="inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-md border border-zinc-300 bg-white px-3 text-sm font-semibold"
             >
               <RefreshCw className="h-4 w-4" />
               Refresh
@@ -457,7 +457,7 @@ export default function VictronInboundPage() {
                   {backorder.lines.map((line) => (
                     <div
                       key={line.sku}
-                      className="flex items-center justify-between gap-3 py-3"
+                      className="flex flex-col justify-between gap-3 py-3 md:flex-row md:items-center"
                     >
                       <p className="font-semibold text-orange-950">
                         {line.sku}{" "}
@@ -465,7 +465,7 @@ export default function VictronInboundPage() {
                           · {line.description}
                         </span>
                       </p>
-                      <div className="flex shrink-0 items-center gap-3">
+                      <div className="flex items-center justify-between gap-3 md:shrink-0">
                         <span className="text-sm font-semibold text-orange-900">
                           {line.quantity} remaining
                           {line.plannedFor
@@ -481,7 +481,7 @@ export default function VictronInboundPage() {
                             )
                           }
                           disabled={clearingBackorder !== null}
-                          className="h-8 rounded-md border border-orange-300 bg-white px-3 text-xs font-semibold text-orange-950 disabled:opacity-60"
+                          className="h-8 shrink-0 rounded-md border border-orange-300 bg-white px-3 text-xs font-semibold text-orange-950 disabled:opacity-60"
                         >
                           {clearingBackorder ===
                           `${backorder.order_number}:${line.sku}`
@@ -568,7 +568,7 @@ export default function VictronInboundPage() {
                         disabled={
                           receivingOrder === order.id || receivingLine !== null
                         }
-                        className="inline-flex h-9 items-center justify-center gap-2 rounded-md bg-zinc-950 px-3 text-sm font-semibold text-white disabled:opacity-60"
+                        className="inline-flex min-h-9 items-center justify-center gap-2 rounded-md bg-zinc-950 px-3 text-sm font-semibold text-white disabled:opacity-60"
                       >
                         <PackageCheck className="h-4 w-4" />
                         {receivingOrder === order.id
@@ -604,7 +604,7 @@ export default function VictronInboundPage() {
                           Received
                         </span>
                       ) : (
-                        <div className="flex gap-2">
+                        <div className="grid grid-cols-2 gap-2 sm:flex sm:shrink-0">
                           <button
                             type="button"
                             onClick={() => void receiveLine(line.id)}
@@ -612,7 +612,7 @@ export default function VictronInboundPage() {
                               receivingLine === line.id ||
                               receivingOrder !== null
                             }
-                            className="inline-flex h-9 items-center justify-center gap-2 rounded-md bg-zinc-950 px-3 text-sm font-semibold text-white disabled:opacity-60"
+                            className="inline-flex min-h-9 items-center justify-center gap-2 rounded-md bg-zinc-950 px-3 text-sm font-semibold text-white disabled:opacity-60"
                           >
                             <PackageCheck className="h-4 w-4" />
                             {receivingLine === line.id
@@ -626,7 +626,7 @@ export default function VictronInboundPage() {
                               receivingLine === line.id ||
                               receivingOrder !== null
                             }
-                            className="h-9 rounded-md border border-zinc-300 bg-white px-3 text-sm font-semibold"
+                            className="min-h-9 rounded-md border border-zinc-300 bg-white px-3 text-sm font-semibold"
                           >
                             Confirm partial
                           </button>

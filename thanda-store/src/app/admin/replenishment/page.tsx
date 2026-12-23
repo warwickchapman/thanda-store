@@ -131,13 +131,13 @@ function PlanningStatus({ item }: { item: ReportItem }) {
     : item.status === "top_up" || item.status === "in_cart" ? "border-amber-200 bg-amber-50 text-amber-900"
     : item.status === "satisfied" ? "border-sky-200 bg-sky-50 text-sky-800"
     : "border-green-200 bg-green-50 text-green-800";
-  return <div className="flex items-center gap-1.5 whitespace-nowrap">
+  return <div className="flex flex-wrap items-center gap-1.5 whitespace-nowrap">
     <span className={`inline-flex border px-2 py-0.5 text-xs font-semibold ${colour}`}>{label}</span>
     {(needsData || item.itemReviewReasons.length > 0) && <>
-      <button type="button" aria-label={`Review data for ${item.sku}`} title="Review data warnings" onClick={() => dialog.current?.showModal()} className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded text-amber-800 hover:bg-amber-50">
+      <button type="button" aria-label={`Review data for ${item.sku}`} title="Review data warnings" onClick={() => dialog.current?.showModal()} className="inline-flex size-11 lg:size-7 shrink-0 items-center justify-center rounded text-amber-800 hover:bg-amber-50">
         <AlertTriangle className="h-4 w-4" />
       </button>
-      <dialog ref={dialog} aria-label={`Data checks for ${item.sku}`} onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }} className="fixed inset-0 m-auto max-h-[80vh] w-[calc(100%-2rem)] max-w-lg overflow-y-auto whitespace-normal rounded-xl border border-zinc-300 bg-white p-5 text-sm text-zinc-900 shadow-xl backdrop:bg-black/30">
+      <dialog ref={dialog} aria-label={`Data checks for ${item.sku}`} onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }} className="fixed inset-0 m-auto max-h-[85dvh] w-[calc(100%-2rem)] max-w-lg overflow-y-auto whitespace-normal rounded-xl border border-zinc-300 bg-white p-5 text-sm text-zinc-900 shadow-xl backdrop:bg-black/30">
         <div className="flex items-start justify-between gap-4"><h3 className="font-bold">Data checks · {item.sku}</h3><button type="button" onClick={() => dialog.current?.close()} className="font-semibold text-sky-800">Close</button></div>
         <p className="mt-3">{needsData ? "Suggested is withheld because a required quantity is unknown. Review the affected items in Data health to resolve it." : `Ordering status: ${label}. The suggestion uses saved quantities; review these warnings before ordering.`}</p>
         <ul className="mt-3 list-disc space-y-2 pl-5">{item.itemReviewReasons.map(reason => <li key={reason}>{reason}</li>)}</ul>
@@ -166,7 +166,7 @@ function HealthDetails({ report, children }: { report: Report; children: React.R
   const hasIssues = report.dataHealth.sourceIssues.length > 0 || report.dataHealth.warnings.length > 0 || report.items.some(item => item.suggestedOrder === null || item.itemReviewReasons.length > 0);
   return <details ref={details} onToggle={event => { setOpen(event.currentTarget.open); acknowledge(); }}>
     <summary className="flex cursor-pointer items-center justify-between gap-3 font-semibold">
-      <span><span aria-hidden="true" className="mr-1">{open ? "▾" : "▸"}</span>Data health{report.dataHealth.unavailableCount > 0 && ` · ${report.dataHealth.unavailableCount} withheld`}
+      <span><ChevronDown aria-hidden="true" className={`mr-1 inline size-4 ${open ? "rotate-180" : ""}`} />Data health{report.dataHealth.unavailableCount > 0 && ` · ${report.dataHealth.unavailableCount} withheld`}
         {report.dataHealth.sourceIssues.length > 0 && ` · ${report.dataHealth.sourceIssues.length} source issues`}
         {!hasIssues && " · No current issues"}
         {hasIssues && !open && seen !== signature && <span className="ml-2 inline-block rounded-full bg-amber-200 px-2 py-0.5 text-xs text-amber-950">New changes</span>}
@@ -186,6 +186,22 @@ const money = (value: number | null) =>
         maximumFractionDigits: 2,
       }).format(value);
 
+// Both layouts sort the same rows. Narrow screens use a select in place of column headers.
+const columns = [
+  { key: "item", label: "Item to order", className: "rounded-tl-lg border-r border-zinc-300 px-4", align: "left" },
+  { key: "sales90", label: "90d", className: "text-right", sortLabel: "90-day sales" },
+  { key: "sales30", label: "30d", className: "text-right", sortLabel: "30-day sales" },
+  { key: "minimumStock", label: "Min", className: "border-l border-zinc-300 bg-red-50 text-right font-bold text-red-800", sortLabel: "Minimum stock" },
+  { key: "localStock", label: "Stock", className: "bg-sky-100 text-right font-bold text-sky-950" },
+  { key: "reserved", label: "Quotes", className: "bg-violet-50 text-right font-bold text-violet-900" },
+  { key: "inbound", label: "Inbound", className: "bg-green-50 text-right font-bold text-green-800" },
+  { key: "backorder", label: "Backorder", className: "bg-orange-50 text-right font-bold text-orange-800" },
+  { key: "provisional", label: "Cart", className: "border-r border-zinc-300 bg-amber-50 text-right font-bold text-amber-900" },
+  { key: "daysCover", label: "Cover", className: "text-right", sortLabel: "Days of cover" },
+  { key: "suggestedOrder", label: "Suggested", className: "border-l border-zinc-300 text-right" },
+  { key: "status", label: "Status", className: "rounded-tr-lg border-l border-zinc-300 px-4 text-left", align: "left" },
+] satisfies Array<{ key: SortKey; label: string; className: string; sortLabel?: string; align?: "left" | "right" }>;
+
 function SortHeader({
   column,
   label,
@@ -204,89 +220,6 @@ function SortHeader({
   align?: "left" | "right";
 }) {
   const background = className.includes("bg-") ? "" : "bg-zinc-50";
-  const [itemSearchOpen, setItemSearchOpen] = useState(false);
-  const [itemSearch, setItemSearch] = useState("");
-  useEffect(() => {
-    if (column !== "item") return;
-    const handleSearch = (event: Event) => {
-      const detail = (event as CustomEvent<{ value?: string; open?: boolean }>)
-        .detail;
-      if (detail.open) setItemSearchOpen(true);
-      if (typeof detail.value === "string") {
-        setItemSearch(detail.value);
-        setItemSearchOpen(true);
-      }
-    };
-    window.addEventListener("replenishment-item-search", handleSearch);
-    return () =>
-      window.removeEventListener("replenishment-item-search", handleSearch);
-  }, [column]);
-  if (column === "item")
-    return (
-      <th
-        aria-sort={
-          selected ? (direction === "asc" ? "ascending" : "descending") : "none"
-        }
-        className={`sticky top-0 z-10 px-4 py-3 shadow-sm ${background} ${className}`}
-      >
-        <div className="flex min-w-[220px] items-center gap-1">
-          {itemSearchOpen ? (
-            <input
-              autoFocus
-              type="search"
-              value={itemSearch}
-              onChange={(event) => {
-                setItemSearch(event.target.value);
-                window.dispatchEvent(
-                  new CustomEvent("replenishment-item-search", {
-                    detail: { value: event.target.value },
-                  }),
-                );
-              }}
-              onKeyDown={(event) => {
-                if (event.key === "Escape") {
-                  setItemSearch("");
-                  setItemSearchOpen(false);
-                  window.dispatchEvent(
-                    new CustomEvent("replenishment-item-search", {
-                      detail: { value: "" },
-                    }),
-                  );
-                }
-              }}
-              placeholder="Find SKU or name"
-              aria-label="Filter items to order"
-              className="h-7 w-40 rounded border border-sky-400 bg-white px-2 normal-case tracking-normal text-zinc-950 outline-none ring-sky-200 focus:ring-2"
-            />
-          ) : (
-            <button
-              type="button"
-              onClick={() => setItemSearchOpen(true)}
-              className="shrink-0 whitespace-nowrap text-left hover:text-zinc-950"
-            >
-              {label}
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => onSelect(column)}
-            aria-label="Sort by item"
-            title="Sort by item"
-            className="flex min-w-8 flex-1 justify-end hover:text-zinc-950"
-          >
-            {selected ? (
-              direction === "asc" ? (
-                <ChevronUp className="h-3.5 w-3.5" />
-              ) : (
-                <ChevronDown className="h-3.5 w-3.5" />
-              )
-            ) : (
-              <span className="h-3.5 w-3.5" aria-hidden="true" />
-            )}
-          </button>
-        </div>
-      </th>
-    );
   return (
     <th
       aria-sort={
@@ -300,15 +233,7 @@ function SortHeader({
         className={`inline-flex w-full items-center gap-1 whitespace-nowrap hover:text-zinc-950 ${align === "right" ? "justify-end" : "justify-start"}`}
       >
         {label}
-        {selected ? (
-          direction === "asc" ? (
-            <ChevronUp className="h-3.5 w-3.5" />
-          ) : (
-            <ChevronDown className="h-3.5 w-3.5" />
-          )
-        ) : (
-          <span className="w-3.5" aria-hidden="true" />
-        )}
+        {selected && (direction === "asc" ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />)}
       </button>
     </th>
   );
@@ -400,16 +325,16 @@ function ItemNote({
       ref={detailsRef}
       open={detailsOpen}
       onToggle={(event) => setDetailsOpen(event.currentTarget.open)}
-      className="relative"
+      className="min-w-0 max-xl:open:basis-full"
     >
-      <summary className="cursor-pointer whitespace-nowrap text-xs font-semibold text-violet-800">
+      <summary className="cursor-pointer whitespace-nowrap text-sm font-semibold max-lg:py-3 lg:text-xs text-violet-800">
         Details
       </summary>
-      <div className="absolute right-0 top-5 z-20 w-64 rounded border border-violet-200 bg-white p-2 text-xs text-violet-950 shadow-lg">
+      <div className="mt-1 rounded xl:absolute xl:right-0 xl:top-full xl:z-20 xl:w-64 border border-violet-200 bg-white p-2 text-xs text-violet-950 shadow-lg">
         <p>Sales include predecessor{item.predecessorSkus.length === 1 ? "" : "s"}:</p>
         <ul className="mt-1 space-y-1">
           {item.predecessorSkus.map((sku) => (
-            <li key={sku} className="flex items-center justify-between gap-3 font-mono text-sm">
+            <li key={sku} className="flex flex-wrap items-center justify-between gap-3 font-mono text-sm">
               <span>{sku}</span>
               <button
                 type="button"
@@ -417,9 +342,9 @@ function ItemNote({
                 title={`Remove ${sku} as a predecessor`}
                 onClick={() => void removeDetails(sku)}
                 disabled={savingDetails}
-                className="font-sans font-bold text-violet-800 hover:text-red-700 disabled:opacity-60"
+                className="shrink-0 font-sans font-bold text-violet-800 lg:min-w-0 hover:text-red-700 disabled:opacity-60"
               >
-                ×
+                Remove
               </button>
             </li>
           ))}
@@ -432,17 +357,17 @@ function ItemNote({
     <button
       type="button"
       onClick={() => setAddingDetails(true)}
-      className="whitespace-nowrap text-xs font-semibold text-violet-800 opacity-0 hover:text-violet-950 focus:opacity-100 group-hover:opacity-100"
+      className="whitespace-nowrap text-sm font-semibold text-violet-800 hover:text-violet-950 lg:text-xs lg:pointer-fine:opacity-0 lg:pointer-fine:group-hover:opacity-100 lg:pointer-fine:focus:opacity-100"
     >
-      + Details
+      <span className="lg:hidden">Add predecessor</span><span className="hidden lg:inline">+ Details</span>
     </button>
   );
   const savedNote = item.note && (
-    <details className="relative">
-      <summary className="cursor-pointer whitespace-nowrap text-xs font-semibold text-sky-800">
+    <details className="min-w-0 max-xl:open:basis-full">
+      <summary className="cursor-pointer whitespace-nowrap text-sm font-semibold max-lg:py-3 lg:text-xs text-sky-800">
         Note
       </summary>
-      <div className="absolute right-0 top-5 z-20 w-64 rounded border border-sky-200 bg-white p-2 text-xs text-sky-950 shadow-lg">
+      <div className="mt-1 rounded xl:absolute xl:right-0 xl:top-full xl:z-20 xl:w-64 border border-sky-200 bg-white p-2 text-xs text-sky-950 shadow-lg">
         <p className="whitespace-pre-wrap">{item.note}</p>
         <button
           type="button"
@@ -454,13 +379,18 @@ function ItemNote({
       </div>
     </details>
   );
-  const controls = (details || addDetail || savedNote) && (
+  const controls = (
     <div
-      className={`absolute top-2 z-20 flex items-start gap-2 ${item.note ? "right-2" : "right-14"}`}
+      className="flex flex-wrap items-center gap-x-4 xl:absolute xl:right-2 xl:top-2 xl:z-20 xl:gap-2"
     >
       {details}
       {addDetail}
       {savedNote}
+      {!item.note && !editing && (
+        <button type="button" onClick={onStart} className="text-sm font-semibold text-sky-800 lg:text-xs lg:pointer-fine:opacity-0 lg:pointer-fine:group-hover:opacity-100 lg:pointer-fine:focus:opacity-100">
+          <span className="lg:hidden">Add note</span><span className="hidden lg:inline">+ Note</span>
+        </button>
+      )}
     </div>
   );
   if (addingDetails)
@@ -477,7 +407,7 @@ function ItemNote({
                 setPredecessorSku(event.target.value.toUpperCase())
               }
               placeholder="e.g. SCC145110510"
-              className="h-8 rounded border border-violet-300 bg-white px-2 font-mono text-sm"
+              className="h-8 min-w-0 rounded border border-violet-300 bg-white px-2 font-mono text-sm"
             />
           </label>
           {detailsError && (
@@ -600,15 +530,7 @@ export default function ReplenishmentPage() {
     }, 0);
     return () => window.clearTimeout(timer);
   }, []);
-  useEffect(() => {
-    const onItemSearch = (event: Event) => {
-      const value = (event as CustomEvent<{ value?: string }>).detail.value;
-      if (typeof value === "string") setItemSearch(value);
-    };
-    window.addEventListener("replenishment-item-search", onItemSearch);
-    return () =>
-      window.removeEventListener("replenishment-item-search", onItemSearch);
-  }, []);
+  const searchInput = useRef<HTMLInputElement>(null);
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (
@@ -621,11 +543,7 @@ export default function ReplenishmentPage() {
       )
         return;
       event.preventDefault();
-      window.dispatchEvent(
-        new CustomEvent("replenishment-item-search", {
-          detail: { open: true },
-        }),
-      );
+      searchInput.current?.focus();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -843,10 +761,10 @@ export default function ReplenishmentPage() {
           <AdminMenu />
         </div>
         <nav
-          className="mb-6 flex gap-1 border-b border-zinc-200"
+          className="inventory-tabs mb-6 flex flex-wrap gap-1 border-b border-zinc-200"
           aria-label="Inventory planning"
         >
-          <span className="border-b-2 border-zinc-950 px-4 py-2 text-sm font-bold">
+          <span aria-current="page" className="border-b-2 border-zinc-950 px-4 py-2 text-sm font-bold">
             Replenishment
           </span>
           <Link
@@ -1070,7 +988,8 @@ export default function ReplenishmentPage() {
                   onChange={(event) =>
                     setCartFile(event.target.files?.[0] || null)
                   }
-                  className="block h-10 flex-1 rounded-md border border-amber-300 bg-white p-1.5 text-sm"
+                  aria-label="Saved E-Order basket"
+                  className="block min-h-10 w-full min-w-0 rounded-md border border-amber-300 bg-white p-1.5 text-sm sm:flex-1"
                 />
                 <button
                   type="button"
@@ -1111,142 +1030,80 @@ export default function ReplenishmentPage() {
           </>
         )}
         <section className="rounded-lg border border-zinc-200 bg-white shadow-sm">
-          <div className="overflow-x-auto lg:overflow-visible">
-            <table className="min-w-[1120px] w-full text-sm">
+          <div className="grid grid-cols-1 gap-2 border-b border-zinc-200 p-3 sm:flex">
+            <input
+              ref={searchInput}
+              type="search"
+              value={itemSearch}
+              onChange={event => setItemSearch(event.target.value)}
+              onKeyDown={event => { if (event.key === "Escape") setItemSearch(""); }}
+              placeholder="Find SKU or name"
+              aria-label="Filter items to order"
+              className="min-h-11 min-w-0 rounded-md border border-zinc-300 px-3 text-sm sm:flex-1 lg:max-w-sm"
+            />
+            <div className="flex gap-2 lg:hidden">
+              <select aria-label="Sort items by" value={sortKey} onChange={event => selectSort(event.target.value as SortKey)} className="min-h-11 min-w-0 flex-1 rounded-md border border-zinc-300 bg-white px-2 text-sm">
+                {columns.map(column => <option key={column.key} value={column.key}>{column.sortLabel ?? column.label}</option>)}
+              </select>
+              <button type="button" onClick={() => selectSort(sortKey)} className="min-h-11 rounded-md border border-zinc-300 px-2 text-sm font-semibold">
+                {sortDirection === "asc" ? "Ascending" : "Descending"}
+              </button>
+            </div>
+          </div>
+          <div className="lg:overflow-x-auto xl:overflow-visible">
+            <table className="inventory-table inventory-metrics w-full text-sm lg:[&_:is(td,th)]:px-1 xl:[&_:is(td,th)]:px-2">
               <thead className="bg-zinc-50 text-left text-xs uppercase tracking-wide text-zinc-500">
                 <tr>
-                  <SortHeader
-                    column="item"
-                    label="Item to order"
-                    selected={sortKey === "item"}
-                    direction={sortDirection}
-                    onSelect={selectSort}
-                    className="rounded-tl-lg border-r border-zinc-300 px-4"
-                    align="left"
-                  />
-                  <SortHeader
-                    column="sales90"
-                    label="90d"
-                    selected={sortKey === "sales90"}
-                    direction={sortDirection}
-                    onSelect={selectSort}
-                    className="text-right"
-                  />
-                  <SortHeader
-                    column="sales30"
-                    label="30d"
-                    selected={sortKey === "sales30"}
-                    direction={sortDirection}
-                    onSelect={selectSort}
-                    className="text-right"
-                  />
-                  <SortHeader
-                    column="minimumStock"
-                    label="Min"
-                    selected={sortKey === "minimumStock"}
-                    direction={sortDirection}
-                    onSelect={selectSort}
-                    className="border-l border-zinc-300 bg-red-50 text-right font-bold text-red-800"
-                  />
-                  <SortHeader
-                    column="localStock"
-                    label="Stock"
-                    selected={sortKey === "localStock"}
-                    direction={sortDirection}
-                    onSelect={selectSort}
-                    className="bg-sky-100 text-right font-bold text-sky-950"
-                  />
-                  <SortHeader
-                    column="reserved"
-                    label="Quotes"
-                    selected={sortKey === "reserved"}
-                    direction={sortDirection}
-                    onSelect={selectSort}
-                    className="bg-violet-50 text-right font-bold text-violet-900"
-                  />
-                  <SortHeader
-                    column="inbound"
-                    label="Inbound"
-                    selected={sortKey === "inbound"}
-                    direction={sortDirection}
-                    onSelect={selectSort}
-                    className="bg-green-50 text-right font-bold text-green-800"
-                  />
-                  <SortHeader
-                    column="backorder"
-                    label="Backorder"
-                    selected={sortKey === "backorder"}
-                    direction={sortDirection}
-                    onSelect={selectSort}
-                    className="bg-orange-50 text-right font-bold text-orange-800"
-                  />
-                  <SortHeader
-                    column="provisional"
-                    label="Cart"
-                    selected={sortKey === "provisional"}
-                    direction={sortDirection}
-                    onSelect={selectSort}
-                    className="border-r border-zinc-300 bg-amber-50 text-right font-bold text-amber-900"
-                  />
-                  <SortHeader
-                    column="daysCover"
-                    label="Cover"
-                    selected={sortKey === "daysCover"}
-                    direction={sortDirection}
-                    onSelect={selectSort}
-                    className="text-right"
-                  />
-                  <SortHeader
-                    column="suggestedOrder"
-                    label="Suggested"
-                    selected={sortKey === "suggestedOrder"}
-                    direction={sortDirection}
-                    onSelect={selectSort}
-                    className="border-l border-zinc-300 text-right"
-                  />
-                  <SortHeader
-                    column="status"
-                    label="Status"
-                    selected={sortKey === "status"}
-                    direction={sortDirection}
-                    onSelect={selectSort}
-                    className="rounded-tr-lg border-l border-zinc-300 px-4 text-left"
-                    align="left"
-                  />
+                  {columns.map(column => (
+                    <SortHeader
+                      key={column.key}
+                      column={column.key}
+                      label={column.label}
+                      selected={sortKey === column.key}
+                      direction={sortDirection}
+                      onSelect={selectSort}
+                      className={column.className}
+                      align={column.align}
+                    />
+                  ))}
                 </tr>
               </thead>
               <tbody>
                 {items.map((item) => (
                   <tr key={item.sku} className={`border-t border-zinc-100 ${item.cart120VSkus?.length ? "[&>td]:bg-pink-100" : ""}`}>
-                    <td className="group relative border-r border-zinc-300 px-4 py-3">
-                      <div className="flex items-center gap-1">
+                    <td className="group relative border-r border-zinc-300 px-4 py-3 lg:min-w-48 xl:min-w-[17rem]">
+                      <div className="flex items-center gap-1 xl:min-h-6 xl:pr-28">
                         <p className="font-bold">{item.sku}</p>
                         <button
                           type="button"
                           onClick={() => void copySku(item.sku)}
-                          className="rounded p-1 text-zinc-400 opacity-0 transition-opacity hover:bg-zinc-100 hover:text-zinc-900 focus:opacity-100 focus:outline-none focus:ring-2 focus:ring-sky-600 group-hover:opacity-100"
+                          className="grid size-11 shrink-0 place-items-center rounded text-zinc-600 hover:bg-zinc-100 focus:ring-2 focus:ring-sky-600 lg:size-6 lg:pointer-fine:opacity-0 lg:pointer-fine:group-hover:opacity-100 lg:pointer-fine:focus:opacity-100"
                           aria-label={`Copy ${item.sku}`}
                           title="Copy SKU"
                         >
                           <Copy className="size-3.5" aria-hidden="true" />
                         </button>
                       </div>
-                      <p className="text-xs text-zinc-500">
+                      <p className="text-sm text-zinc-600 lg:text-xs">
                         {item.name}
                         {item.lastSoldAt
                           ? ` · last sold ${new Date(item.lastSoldAt).toLocaleDateString()}`
                           : ""}
                       </p>
                       {!!item.cart120VSkus?.length && <CartVoltageWarning skus={item.cart120VSkus} />}
-                      {!item.note && editingNote !== item.sku && (
-                        <button
-                          type="button"
-                          onClick={() => beginNoteEdit(item)}
-                          className="absolute right-2 top-2 text-xs font-medium text-zinc-400 opacity-0 hover:text-sky-800 focus:opacity-100 group-hover:opacity-100"
-                        >
-                          + Note
-                        </button>
-                      )}
+                      <details className="text-sm lg:pointer-fine:hidden">
+                        <summary className="cursor-pointer py-3 font-semibold text-zinc-700">Stock, targets and prices</summary>
+                        <div className="space-y-2 pb-2">
+                          {item.localStock === null && item.knownLocalStock !== null
+                            ? <p>{number(item.knownLocalStock)} units observed. Part of this SKU family is unknown.</p>
+                            : item.localStockObservedAt && <p>Oldest family stock observation {new Date(item.localStockObservedAt).toLocaleString()}</p>}
+                          <p>7-day target {number(item.reorderPoint)} · 14-day target {number(item.targetStock)}</p>
+                          {item.confidence === "provisional" && <p>Provisional. Review data checks before ordering.</p>}
+                          {!!item.suggestedOrder && <p>Unit price R{money(item.unitPrice)}</p>}
+                          {!!item.suggestedOrder && !!item.priceBreakQty && <p>Price break at {number(item.priceBreakQty)} units for R{money(item.priceBreakPrice)} each</p>}
+                          {item.acceptedQuoteLines.map((line, index) => <p key={`${line.quoteId}-${index}`}>{line.quoteNumber} · {line.contactName} · {line.quantity}{line.reference ? ` · ${line.reference}` : ""}</p>)}
+                        </div>
+                      </details>
                       <ItemNote
                         item={item}
                         editing={editingNote === item.sku}
@@ -1258,17 +1115,18 @@ export default function ReplenishmentPage() {
                         onCancel={() => setEditingNote(null)}
                       />
                     </td>
-                    <td className="px-3 py-3 text-right">
+                    <td data-label="90-day sales" className="px-3 py-3 text-right">
                       {number(item.sales90)}
                     </td>
-                    <td className="px-3 py-3 text-right">
+                    <td data-label="30-day sales" className="px-3 py-3 text-right">
                       {number(item.sales30)}
                     </td>
-                    <td className="border-l border-zinc-300 bg-red-50 px-3 py-3 text-right text-red-800">
+                    <td data-label="Edit minimum" className="border-l border-zinc-300 bg-red-50 px-3 py-3 text-right text-red-800">
                       {editingMinimum === item.sku ? (
                         <input
                           autoFocus
                           type="number"
+                          inputMode="numeric"
                           min="0"
                           max="10000"
                           step="1"
@@ -1286,25 +1144,26 @@ export default function ReplenishmentPage() {
                             }
                           }}
                           aria-label={`Minimum stock for ${item.sku}`}
-                          className="h-8 w-20 rounded border border-sky-400 bg-white px-2 text-right font-bold text-sky-950 outline-none ring-sky-200 focus:ring-2"
+                          className="h-8 w-20 max-w-full rounded border border-sky-400 bg-white px-2 text-right font-bold text-sky-950 outline-none ring-sky-200 focus:ring-2"
                         />
                       ) : (
                         <button
                           type="button"
                           onClick={() => beginMinimumEdit(item)}
-                          title="Click to edit the minimum stock level"
-                          className="rounded px-2 py-1 font-semibold hover:bg-sky-50 hover:text-sky-950"
+                          aria-label={`Edit minimum stock for ${item.sku}, currently ${number(item.minimumStock)}`}
+                          title="Edit minimum stock level"
+                          className="rounded px-2 py-1 font-semibold max-lg:min-h-11 max-lg:w-full max-lg:border max-lg:border-red-200 max-lg:bg-white hover:bg-sky-50 hover:text-sky-950"
                         >
                           {item.minimumStock ? number(item.minimumStock) : "—"}
                         </button>
                       )}
                     </td>
-                    <td className="bg-sky-50 px-3 py-3 text-right text-base font-bold text-sky-950">
+                    <td data-label="Stock" className="bg-sky-50 px-3 py-3 text-right text-base font-bold text-sky-950">
                       <span title={item.localStock === null && item.knownLocalStock !== null ? `${number(item.knownLocalStock)} units observed, but part of this SKU family is unknown. No total is assumed.` : item.localStockObservedAt ? `Oldest family stock observation: ${new Date(item.localStockObservedAt).toLocaleString()}` : undefined}>
                         {number(item.localStock)}
                       </span>
                     </td>
-                    <td
+                    <td data-label="Quotes"
                       className="bg-violet-50 px-3 py-3 text-right font-bold text-violet-900"
                       title={
                         item.acceptedQuoteLines.length
@@ -1319,21 +1178,21 @@ export default function ReplenishmentPage() {
                     >
                       {item.reserved === null ? "Unknown" : item.reserved ? number(item.reserved) : "—"}
                     </td>
-                    <td className="bg-green-50 px-3 py-3 text-right font-bold text-green-800">
+                    <td data-label="Inbound" className="bg-green-50 px-3 py-3 text-right font-bold text-green-800">
                       {number(item.inbound)}
                     </td>
-                    <td className="bg-orange-50 px-3 py-3 text-right font-bold text-orange-800">
+                    <td data-label="Backorder" className="bg-orange-50 px-3 py-3 text-right font-bold text-orange-800">
                       {item.backorder === null ? "Unknown" : item.backorder ? number(item.backorder) : "—"}
                     </td>
-                    <td className="border-r border-zinc-300 bg-amber-50 px-3 py-3 text-right font-bold text-amber-900">
+                    <td data-label="Cart" className="border-r border-zinc-300 bg-amber-50 px-3 py-3 text-right font-bold text-amber-900">
                       {item.provisional ? number(item.provisional) : "—"}
                     </td>
-                    <td className="px-3 py-3 text-right">
+                    <td data-label="Days of cover" className="px-3 py-3 text-right">
                       {item.daysCover === null
                         ? "—"
                         : number(item.daysCover, 1)}
                     </td>
-                    <td
+                    <td data-label="Suggested"
                       className="border-l border-zinc-300 px-3 py-3 text-right font-bold"
                       title={item.suggestedOrder === null ? "No suggestion: required stock or demand inputs are unknown. See the data checks above and this row's explanation." : `Configured Min: ${item.minimumStock}; 7-day Target: ${item.reorderPoint}; 14-day Target: ${item.targetStock}; Reserved on accepted quotes: ${item.reserved}${item.confidence === "provisional" ? ". Provisional: review the data checks before ordering." : ""}`}
                     >
@@ -1341,14 +1200,14 @@ export default function ReplenishmentPage() {
                         <span className="flex w-full items-baseline justify-between gap-2">
                           {item.priceBreakQty && (
                             <span
-                              className="font-medium text-zinc-400"
+                              className="hidden font-medium text-zinc-400 lg:inline"
                               title={`Price break ${number(item.priceBreakQty)} units at R${money(item.priceBreakPrice)}`}
                             >
                               {number(item.priceBreakQty)}
                             </span>
                           )}
                           <span
-                            className="ml-auto"
+                            className="lg:ml-auto"
                             title={`Unit price R${money(item.unitPrice)}`}
                           >
                             {number(item.suggestedOrder)}
@@ -1358,7 +1217,7 @@ export default function ReplenishmentPage() {
                         "—"
                       )}
                     </td>
-                    <td className="border-l border-zinc-300 px-4 py-3">
+                    <td data-label="Status" className="inventory-status border-l border-zinc-300 px-4 py-3">
                       {report && <PlanningStatus item={item} />}
                     </td>
                   </tr>
@@ -1369,8 +1228,7 @@ export default function ReplenishmentPage() {
                       colSpan={12}
                       className="px-4 py-12 text-center text-sm text-zinc-500"
                     >
-                      No Victron sales, provisional cart quantities, or
-                      configured stock minimums are available yet.
+                      {itemSearch.trim() ? "No matching items." : "No Victron sales, provisional cart quantities, or configured stock minimums are available yet."}
                     </td>
                   </tr>
                 )}

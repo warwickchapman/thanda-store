@@ -50,7 +50,7 @@ function DescriptionCsvForm({ company, disabled }: { company: string; disabled?:
     <summary className="cursor-pointer font-semibold">Prepare Xero description CSV</summary>
     <p>In {companyName} Xero, go to <strong>Sales → Products and services → Import → Items</strong> and choose <strong>Export items to CSV</strong>. Use the export from {companyName} below.</p>
     <form className="flex flex-wrap items-end gap-3" onSubmit={prepare}>
-      <div className="space-y-1">
+      <div className="min-w-0 max-w-full space-y-1">
         <label htmlFor={id} className="block font-medium">{companyName} Items CSV</label>
         <input id={id} name="file" type="file" accept=".csv,text/csv" required disabled={busy || disabled}
           className="max-w-full rounded-md border border-zinc-200 p-2" onChange={() => { setPreparation(null); setError(''); }} />

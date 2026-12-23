@@ -7,7 +7,7 @@ import { ProductDetails } from '@/components/product-details';
 import { CartDrawer } from '@/components/cart-drawer';
 import { useStoreSearch } from '@/components/store-search';
 import { useStoreSession } from '@/components/store-session';
-import { CatalogueFilters, type SelectedFilters } from '@/components/catalogue-filters';
+import { CatalogueFilters, CatalogueSelect, type SelectedFilters } from '@/components/catalogue-filters';
 import { isStorefrontProduct } from '@/lib/catalogue-classification.mjs';
 import { catalogueProductMatchesQuery } from '@/lib/catalogue-succession.mjs';
 import { sortSearchProducts } from '@/lib/catalogue-search-order.mjs';
@@ -32,7 +32,6 @@ interface Product {
 }
 
 type Cart = { lines: Array<{ quantity: number; product: { id: number; name: string; sku: string; your_price_ex_vat: number | null } }>; itemCount: number; subtotalExVat: number };
-const emptyCart: Cart = { lines: [], itemCount: 0, subtotalExVat: 0 };
 const ENERTEC_AVAILABILITY = 'Generally available in 1–2 days';
 
 function displayLabel(value: string) {
@@ -174,8 +173,12 @@ export default function Home() {
   const [homeTab, setHomeTab] = useState<'mine' | 'thanda'>('mine');
   const [showUnavailable, setShowUnavailable] = useState(false);
   const [favourites, setFavourites] = useState<{ mine: Product[]; thanda: Product[]; popularProductIds: number[] }>({ mine: [], thanda: [], popularProductIds: [] });
-  const [cart, setCart] = useState<Cart>(emptyCart);
+  const [cart, setCart] = useState<Cart | null>(null);
+  const [cartLoadFailed, setCartLoadFailed] = useState(false);
+  const [cartAttempt, setCartAttempt] = useState(0);
   const [cartOpen, setCartOpen] = useState(false);
+  const [addingId, setAddingId] = useState<number | null>(null);
+  const [addError, setAddError] = useState<{ id: number; message: string } | null>(null);
   const [detailProduct, setDetailProduct] = useState<Product|null>(null);
   const { user: sessionUser } = useStoreSession();
   const [showDetailsHint, setShowDetailsHint] = useState(false);
@@ -194,7 +197,7 @@ export default function Home() {
     const onPointerDown = (event: PointerEvent) => {
       if (!headerRef.current?.contains(event.target as Node)) setMobileMenuOpen(false);
     };
-    const desktop = window.matchMedia('(min-width: 640px)');
+    const desktop = window.matchMedia('(min-width: 1024px)');
     const onResize = () => { if (desktop.matches) setMobileMenuOpen(false); };
     document.addEventListener('keydown', onKeyDown);
     document.addEventListener('pointerdown', onPointerDown);
@@ -207,10 +210,15 @@ export default function Home() {
   }, [mobileMenuOpen]);
 
   useEffect(() => {
-    fetch('/api/cart').then((res) => res.ok ? res.json() : null).then((data) => {
-      if (data) setCart(data);
-    }).catch(() => {});
-  }, []);
+    const controller = new AbortController();
+    fetch('/api/cart', { signal: controller.signal }).then(async response => {
+      if (!response.ok) throw new Error('Unable to load cart');
+      const data = await response.json();
+      // An add may have already returned a newer cart over a slow connection.
+      setCart(current => current ?? data);
+    }).catch(() => { if (!controller.signal.aborted) setCartLoadFailed(true); });
+    return () => controller.abort();
+  }, [cartAttempt]);
 
   useEffect(() => {
     if (!sessionUser) return;
@@ -282,12 +290,23 @@ export default function Home() {
   }
 
   async function addToCart(productId: number) {
-    const response = await fetch('/api/cart', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ productId }),
-    });
-    if (response.ok) {
-      setCart(await response.json());
+    setAddingId(productId);
+    setAddError(null);
+    try {
+      const response = await fetch('/api/cart', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ productId }),
+      });
+      const data = await response.json();
+      if (!response.ok) {
+        setAddError({ id: productId, message: data.error || 'Unable to add this product to the cart.' });
+        return;
+      }
+      setCart(data);
       setCartOpen(true);
+    } catch {
+      setAddError({ id: productId, message: 'Could not confirm the update. Check your cart before trying again.' });
+    } finally {
+      setAddingId(null);
     }
   }
 
@@ -329,7 +348,12 @@ export default function Home() {
   }, [setQuery]);
 
   useEffect(() => {
-    const clearSearchFilters = () => { setActiveCategory(''); setAttributeFilters({}); };
+    const clearSearchFilters = () => {
+      setActiveCategory('');
+      setAttributeFilters({});
+      // A sticky search field can be used from far down the catalogue.
+      if (window.scrollY > 0) window.scrollTo(0, 0);
+    };
     window.addEventListener('store-search-change', clearSearchFilters);
     return () => window.removeEventListener('store-search-change', clearSearchFilters);
   }, []);
@@ -394,53 +418,50 @@ export default function Home() {
     .filter(isStorefrontProduct)
     .filter((product) => showUnavailable || !isUnavailable(product));
   const priceLabel = (amount: number | null) => amount === null ? 'POA' : formatCurrency(amount);
+  const results = selectedSupplier === 'home' ? selectedHomeProducts : selectedProducts;
+  const navLink = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-zinc-200 px-3 hover:bg-zinc-50';
 
   return (
     <div className="flex min-h-screen flex-col bg-zinc-50 font-sans text-zinc-900">
-      <header ref={headerRef} className="border-b border-zinc-200 bg-white">
-        <div className="mx-auto flex max-w-7xl flex-col items-end gap-3 px-4 py-2 sm:flex-row sm:items-center sm:justify-end sm:px-6">
-          <button ref={menuButtonRef} type="button" aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'} aria-expanded={mobileMenuOpen} aria-controls="store-navigation" onClick={() => setMobileMenuOpen(open => !open)} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-zinc-200 hover:bg-zinc-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-600 sm:hidden">
+      <header ref={headerRef} className="sticky bottom-0 z-30 order-last max-h-[70dvh] overflow-y-auto overscroll-contain border-t border-zinc-200 bg-white pb-[env(safe-area-inset-bottom)] lg:static lg:order-first lg:max-h-none lg:overflow-visible lg:border-t-0 lg:border-b lg:pb-0">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 px-3 py-2 sm:px-6 lg:justify-end">
+          <button ref={menuButtonRef} type="button" aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'} aria-expanded={mobileMenuOpen} aria-controls="store-navigation" onClick={() => setMobileMenuOpen(open => !open)}
+            className="flex h-11 min-w-11 items-center justify-center gap-2 rounded-lg border border-zinc-200 px-2 text-sm font-medium hover:bg-zinc-50 lg:hidden">
             {mobileMenuOpen ? <X className="h-5 w-5" aria-hidden="true" /> : <Menu className="h-5 w-5" aria-hidden="true" />}
+            <span className={sessionUser?.canManageUsers ? 'hidden min-[370px]:inline' : ''}>Menu</span>
           </button>
-          <nav id="store-navigation" aria-label="Main navigation" onClick={event => { if ((event.target as Element).closest('a, button')) setMobileMenuOpen(false); }} className={`${mobileMenuOpen ? 'flex' : 'hidden'} max-h-[calc(100dvh-8rem)] w-full flex-col gap-2 overflow-y-auto border-t border-zinc-200 pt-3 sm:flex sm:w-auto sm:max-h-none sm:flex-row sm:flex-wrap sm:overflow-visible sm:border-0 sm:pt-0`}>
-              {sessionUser && (
-                <Link href="/accounts" className="flex h-11 shrink-0 items-center sm:h-9 gap-2 rounded-lg border border-zinc-200 px-3 text-sm font-medium transition-colors hover:bg-zinc-50">
-                  <ReceiptText className="h-4 w-4" />
-                  Accounts
-                </Link>
-              )}
-              {sessionUser && <Link href="/api-access" className="flex h-11 shrink-0 items-center sm:h-9 rounded-lg border border-zinc-200 px-3 text-sm font-medium transition-colors hover:bg-zinc-50">API access</Link>}
-              {sessionUser?.role === 'admin' && (
-                <>
-                  <a href="/admin/replenishment" className="flex h-11 shrink-0 items-center sm:h-9 gap-2 rounded-lg border border-zinc-200 px-3 text-sm font-medium transition-colors hover:bg-zinc-50">
-                    <Package className="h-4 w-4" />
-                    Inventory
-                  </a>
-                  <Link href="/admin/users" className="flex h-11 shrink-0 items-center sm:h-9 gap-2 rounded-lg border border-zinc-200 px-3 text-sm font-medium transition-colors hover:bg-zinc-50">
-                    <Info className="h-4 w-4" />
-                    Admin
-                  </Link>
-                </>
-              )}
-              <button onClick={() => setCartOpen(true)} className="flex h-11 shrink-0 items-center sm:h-9 gap-2 rounded-lg bg-zinc-900 px-4 text-sm font-medium text-white transition-colors hover:bg-zinc-800">
-                <ShoppingCart className="h-4 w-4" />
-                Cart ({cart.itemCount})
-              </button>
-              <button onClick={logout} className="flex h-11 shrink-0 items-center sm:h-9 gap-2 rounded-lg border border-zinc-200 px-3 text-sm font-medium transition-colors hover:bg-zinc-50">
-                <LogOut className="h-4 w-4" />
-                Logout
-              </button>
-            </nav>
+          <nav id="store-navigation" aria-label="Main navigation" onClick={event => { if ((event.target as Element).closest('a, button')) setMobileMenuOpen(false); }}
+            className={`${mobileMenuOpen ? 'grid' : 'hidden'} order-first w-full grid-cols-2 gap-2 border-b border-zinc-200 pb-2 text-sm font-medium lg:order-none lg:flex lg:w-auto lg:flex-wrap lg:border-0 lg:pb-0`}>
+            {sessionUser && <>
+              <Link href="/accounts" className={navLink}><ReceiptText aria-hidden="true" size={16} /> Accounts</Link>
+              <Link href="/api-access" className={navLink}>API access</Link>
+            </>}
+            {sessionUser?.role === 'admin' && <>
+              <a href="/admin/replenishment" className={navLink}><Package aria-hidden="true" size={16} /> Inventory</a>
+              <Link href="/admin/users" className={navLink}><Info aria-hidden="true" size={16} /> Admin</Link>
+            </>}
+            <button type="button" onClick={logout} className={navLink}><LogOut aria-hidden="true" size={16} /> Logout</button>
+          </nav>
+          {sessionUser?.role === 'admin' && sessionUser.canManageUsers && !sessionUser.impersonatedBy && (
+            <Link href="/admin/users" className="inline-flex min-h-11 items-center rounded-lg border border-amber-300 bg-amber-50 px-2 text-center text-sm font-semibold text-amber-950 hover:bg-amber-100 sm:px-3">
+              View as customer
+            </Link>
+          )}
+          <button type="button" onClick={() => {
+            setMobileMenuOpen(false);
+            if (cart) setCartOpen(true);
+            else { setCartLoadFailed(false); setCartAttempt(attempt => attempt + 1); }
+          }} aria-haspopup={cart ? 'dialog' : undefined} disabled={addingId !== null || (!cart && !cartLoadFailed)}
+            className="flex min-h-11 items-center justify-center gap-1.5 rounded-lg bg-zinc-900 px-2 text-sm font-semibold text-white hover:bg-zinc-800 sm:px-4">
+            <ShoppingCart className="h-4 w-4" aria-hidden="true" />
+            {cart ? `Cart (${cart.itemCount})` : cartLoadFailed ? 'Retry cart' : 'Cart…'}
+          </button>
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-7xl flex-1 p-4 sm:p-6">
-        <div className="mb-8 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
-          <div>
-            <h1 className="text-3xl font-bold tracking-tight">Dealer Portal</h1>
-            <p className="text-zinc-500">Premium inventory from top-tier brands.</p>
-          </div>
-        </div>
+      <main className="mx-auto w-full max-w-7xl flex-1 p-3 sm:p-6">
+        <h1 className="max-lg:sr-only text-3xl font-bold tracking-tight">Dealer Portal</h1>
+        <p className="mb-6 hidden text-zinc-500 lg:block">Premium inventory from top-tier brands.</p>
 
         {/* Product Grid */}
         {loading ? (
@@ -457,9 +478,15 @@ export default function Home() {
             The catalogue is currently empty.
           </div>
         ) : (
-          <div className="space-y-6">
-            <div className="-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0">
-              <nav aria-label="Product brands" className="flex min-w-max gap-2 border-b border-zinc-200">
+          <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3 sm:grid-cols-2 lg:grid-cols-[230px_minmax(0,1fr)] lg:gap-5">
+            <div className={`min-w-0 lg:hidden ${selectedSupplier === 'home' ? 'col-span-full' : ''}`}>
+              <CatalogueSelect label="Product brand" value={selectedSupplier} onChange={chooseSupplier} options={[
+                { value: 'home', label: 'Home · Favourites' },
+                { value: 'all', label: `All brands (${filteredProducts.length})` },
+                ...supplierTabs.map(({ supplier, count }) => ({ value: supplier, label: `${supplierLabel(supplier)} (${count})` })),
+              ]} />
+            </div>
+            <nav aria-label="Product brands" className="col-span-full hidden flex-wrap gap-2 border-b border-zinc-200 lg:flex">
                 <button type="button" aria-pressed={selectedSupplier === 'home'} onClick={() => chooseSupplier('home')} className={`flex items-center gap-2 border-b-2 px-3 py-3 text-sm font-semibold transition-colors ${selectedSupplier === 'home' ? 'border-zinc-950 text-zinc-950' : 'border-transparent text-zinc-500 hover:border-zinc-300 hover:text-zinc-900'}`}>
                   <span>Home</span>
                 </button>
@@ -490,22 +517,18 @@ export default function Home() {
                     </button>
                   );
                 })}
-              </nav>
-            </div>
+            </nav>
 
             {selectedSupplier === 'home' ? (
-              <div className="-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0">
-                <div className="flex min-w-max gap-2 border-b border-zinc-200">
+              <div className="col-span-full flex flex-wrap gap-2 border-b border-zinc-200">
                   <button type="button" onClick={() => setHomeTab('mine')} className={`border-b-2 px-3 py-3 text-sm font-semibold ${homeTab === 'mine' ? 'border-amber-600 text-zinc-950' : 'border-transparent text-zinc-500'}`}>My favourites</button>
                   <button type="button" onClick={() => setHomeTab('thanda')} className={`border-b-2 px-3 py-3 text-sm font-semibold ${homeTab === 'thanda' ? 'border-amber-600 text-zinc-950' : 'border-transparent text-zinc-500'}`}>Popular</button>
-                </div>
               </div>
             ) : null}
-            {selectedSupplier === 'home' && favouritesError && <div role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
+            {selectedSupplier === 'home' && favouritesError && <div role="alert" className="col-span-full rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
               <p>{favouritesError}</p><button type="button" onClick={retryCatalogue} className="mt-2 min-h-11 font-semibold underline">Retry loading favourites</button>
             </div>}
 
-            <div className={selectedSupplier === 'home' ? '' : 'grid items-start gap-5 lg:grid-cols-[230px_minmax(0,1fr)]'}>
             {selectedSupplier !== 'home' && <CatalogueFilters
               key={selectedSupplier}
               categories={[{ category: '', label: 'All categories', count: productsInSupplier.length },
@@ -518,13 +541,13 @@ export default function Home() {
               }}
               resultCount={selectedProducts.length}
             />}
-            <section className="space-y-4">
-              <div className="flex flex-wrap items-end justify-between gap-3 border-b border-zinc-200 pb-3">
+            <section className={`col-span-full min-w-0 space-y-3 lg:space-y-4 ${selectedSupplier === 'home' ? '' : 'lg:col-span-1'}`}>
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-zinc-200 pb-1 lg:pb-3">
                 <div>
-                  <p className="text-xs font-semibold uppercase tracking-widest text-zinc-400">{selectedSupplier === 'home' ? 'Home' : selectedSupplier === 'all' ? 'All brands' : supplierLabel(selectedSupplier)}</p>
-                  <h2 className="text-xl font-bold tracking-tight text-zinc-900">{selectedSupplier === 'home' ? (homeTab === 'mine' ? 'My favourites' : 'Popular') : (selectedCategory ? displayLabel(selectedCategory) : 'All categories')}</h2>
+                  <p className="hidden text-xs font-semibold uppercase tracking-widest text-zinc-500 lg:block">{selectedSupplier === 'home' ? 'Home' : selectedSupplier === 'all' ? 'All brands' : supplierLabel(selectedSupplier)}</p>
+                  <h2 className="text-base font-bold tracking-tight text-zinc-900 sm:text-xl">{selectedSupplier === 'home' ? (homeTab === 'mine' ? 'My favourites' : 'Popular') : (selectedCategory ? displayLabel(selectedCategory) : 'All categories')}</h2>
                 </div>
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 max-sm:w-full">
                   <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 text-sm font-medium text-zinc-600">
                     <input type="checkbox" role="switch" checked={showUnavailable}
                       onChange={(event) => {
@@ -534,22 +557,22 @@ export default function Home() {
                     <span aria-hidden="true" className="relative h-5 w-9 shrink-0 rounded-full bg-zinc-300 transition-colors after:absolute after:left-0.5 after:top-0.5 after:h-4 after:w-4 after:rounded-full after:bg-white after:transition-transform peer-checked:bg-amber-600 peer-checked:after:translate-x-4 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-amber-600" />
                     Show unavailable
                   </label>
-                  <span aria-live="polite" className="whitespace-nowrap text-xs font-medium uppercase tracking-widest text-zinc-400">
-                    {(selectedSupplier === 'home' ? selectedHomeProducts : selectedProducts).length} {(selectedSupplier === 'home' ? selectedHomeProducts : selectedProducts).length === 1 ? 'product' : 'products'}
+                  <span aria-live="polite" className="text-sm font-medium text-zinc-600">
+                    {results.length} {results.length === 1 ? 'product' : 'products'}
                   </span>
                 </div>
               </div>
-              {showDetailsHint && (selectedSupplier === 'home' ? selectedHomeProducts : selectedProducts).length > 0 && (
-                <div className="flex items-start justify-between gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
-                  <p><span className="font-semibold">Product details:</span> Select a product photo or name to see its description, specifications, stock, and available datasheets or manuals.</p>
-                  <button type="button" onClick={dismissDetailsHint} aria-label="Dismiss product details tip" className="shrink-0 rounded p-1 hover:bg-amber-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-700"><X className="h-4 w-4" aria-hidden="true" /></button>
+              {showDetailsHint && results.length > 0 && (
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 pl-3 pr-1 text-sm text-amber-950">
+                  <p className="py-2">Tap a product for specifications, stock and manuals.</p>
+                  <button type="button" onClick={dismissDetailsHint} aria-label="Dismiss product details tip" className="grid h-11 w-11 shrink-0 place-items-center rounded hover:bg-amber-100"><X aria-hidden="true" size={18} /></button>
                 </div>
               )}
               {selectedSupplier !== 'home' && activeFilterChips.length > 0 && (
                 <div className="flex flex-wrap items-center gap-2" aria-label="Applied filters">
                   {activeFilterChips.map((chip) => <button key={chip.key} type="button" onClick={chip.remove}
-                    aria-label={`Remove ${chip.label} filter`} className="rounded-full border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-900">
-                    {chip.label} <span aria-hidden="true">×</span>
+                    aria-label={`Remove ${chip.label} filter`} className="inline-flex items-center gap-2 rounded-full border border-amber-200 bg-amber-50 px-3 py-1.5 text-sm font-medium text-amber-900">
+                    {chip.label} <X className="shrink-0" aria-hidden="true" size={16} />
                   </button>)}
                   <button type="button" onClick={() => { setAttributeFilters({}); setAvailability([]); }} className="px-2 text-xs font-semibold text-zinc-600 underline">Clear filters</button>
                 </div>
@@ -557,81 +580,73 @@ export default function Home() {
               {selectedSupplier !== 'home' && selectedProducts.length === 0 && (
                 <p role="status" className="rounded-lg border border-zinc-200 bg-white p-5 text-sm text-zinc-600">No products match these filters.{!showUnavailable && ' Unavailable products are hidden.'}</p>
               )}
-              <div className={`grid grid-cols-1 gap-5 sm:grid-cols-2 ${selectedSupplier === 'home' ? 'lg:grid-cols-3 xl:grid-cols-4' : 'xl:grid-cols-3'}`}>
-                {(selectedSupplier === 'home' ? selectedHomeProducts : selectedProducts).map((product) => (
-                    <div key={product.id} className="group flex flex-col overflow-hidden rounded-2xl border border-zinc-200 bg-white transition-all duration-300 hover:shadow-2xl hover:-translate-y-1">
-                      <div className="relative aspect-square w-full bg-zinc-50/50 overflow-hidden flex items-center justify-center p-6">
+              <div className={`grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-5 ${selectedSupplier === 'home' ? 'lg:grid-cols-3 xl:grid-cols-4' : 'xl:grid-cols-3'}`}>
+                {results.map((product) => {
+                  const unavailable = isUnavailable(product);
+                  const priceOnRequest = product.your_price_ex_vat === null;
+                  const unknownStock = productAvailability(product).includes('unknown');
+                  const action = priceOnRequest ? 'Price on request' : unknownStock ? 'Confirm availability with sales' : unavailable ? 'Not available to order' : 'Add to cart';
+                  return (
+                    <div key={product.id} className="group grid min-w-0 grid-cols-[5rem_minmax(0,1fr)] items-start gap-x-3 rounded-xl border border-zinc-200 bg-white p-3 sm:flex sm:flex-col sm:items-stretch sm:overflow-hidden sm:rounded-2xl sm:p-0 sm:hover:shadow-lg">
+                      <div className="relative aspect-square w-full overflow-hidden rounded-lg bg-zinc-50/50 p-1 sm:rounded-none sm:p-6">
                         <button type="button" onClick={() => openProductDetails(product)} aria-label={`View details for ${product.name}`} className="h-full w-full"><ProductImage product={product} /></button>
-                        {isUnavailable(product) && (
-                          <span className="pointer-events-none absolute -right-10 top-7 z-20 w-40 rotate-45 bg-red-700 py-1.5 text-center text-[10px] font-black uppercase tracking-[0.18em] text-white shadow-sm">
+                        {unavailable && (
+                          <span className="pointer-events-none absolute -right-10 top-7 z-20 hidden w-40 rotate-45 bg-red-700 py-1.5 text-center text-[10px] font-black uppercase tracking-[0.18em] text-white shadow-sm sm:block">
                             Not available
                           </span>
                         )}
-                        
-                        {/* Category Badge - Subtle Glassmorphism */}
-                        <div className="absolute left-4 top-4 flex max-w-[calc(100%-2rem)] flex-wrap items-center gap-2">
-                          <span className="rounded-full bg-white/60 px-3 py-1 text-[10px] font-bold uppercase tracking-widest text-zinc-600 shadow-sm backdrop-blur-md ring-1 ring-zinc-900/5">
+                        <div className="pointer-events-none absolute left-4 top-4 hidden max-w-[calc(100%-2rem)] flex-wrap items-center gap-2 sm:flex">
+                          <span className="rounded-full bg-white/90 px-3 py-1 text-xs font-semibold text-zinc-600 shadow-sm">
                             {displayLabel(product.category)}
                           </span>
-                          <span className={`max-w-full rounded-full bg-white/80 px-3 py-1 text-[10px] font-bold text-zinc-700 shadow-sm backdrop-blur-md ring-1 ring-zinc-900/5 ${product.supplier === 'enertec' ? 'leading-snug' : 'uppercase tracking-widest'}`}>
+                          <span className="max-w-full rounded-full bg-white/90 px-3 py-1 text-xs font-semibold text-zinc-700 shadow-sm">
                             {primaryStockBadge(product)}
                           </span>
                           {product.details.is120vAc === true && (
-                            <span className="rounded-full bg-white/90 px-3 py-1 text-[10px] font-bold uppercase tracking-widest text-zinc-700 shadow-sm backdrop-blur-md ring-1 ring-zinc-900/5">
-                              🇺🇸 120V AC
-                            </span>
+                            <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-bold text-amber-900">120V AC</span>
                           )}
                         </div>
                       </div>
-                      
-                      <div className="flex flex-1 flex-col p-5">
-                        <div className="mb-2 flex items-center justify-between">
-                          <div className="text-[10px] font-bold text-zinc-400 uppercase tracking-widest">{product.sku}</div>
+                      <div className="contents sm:flex sm:flex-1 sm:flex-col sm:p-5">
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-zinc-500">
+                            {product.sku}<span className="sm:hidden"> · {displayLabel(product.category)}</span>
+                          </p>
+                          {Array.isArray(product.details.replaces) && product.details.replaces.length > 0 && <p className="mt-1 text-xs text-zinc-600">Replaces {product.details.replaces.join(', ')}</p>}
+                          <h3 className="mt-1 font-bold leading-snug text-zinc-900">
+                            <button type="button" onClick={() => openProductDetails(product)} className="min-h-11 text-left hover:underline">{product.name}</button>
+                          </h3>
+                          <button type="button" onClick={() => openProductDetails(product)} className="hidden min-h-11 text-sm font-semibold text-zinc-700 underline decoration-zinc-300 underline-offset-4 hover:text-amber-700 sm:block">View details</button>
                         </div>
-                        {Array.isArray(product.details.replaces) && product.details.replaces.length > 0 && <p className="mb-2 break-words text-xs text-zinc-500">Replaces {product.details.replaces.join(', ')}</p>}
-                        
-                        <h3 className="mb-4 min-h-[2.5rem] line-clamp-2 text-sm font-bold leading-tight text-zinc-900 transition-colors group-hover:text-amber-600">
-                          <button type="button" onClick={() => openProductDetails(product)} className="text-left hover:underline">{product.name}</button>
-                        </h3>
-                        <button type="button" onClick={() => openProductDetails(product)} className="mb-4 self-start text-xs font-semibold text-zinc-700 underline decoration-zinc-300 underline-offset-4 hover:text-amber-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-700">View details</button>
-                        <div className="mb-4 space-y-1 text-xs font-medium text-zinc-500">
-                          {stockLines(product).map((line) => (
-                            <div key={line}>{line}</div>
-                          ))}
-                          {product.details.is120vAc === true && (
-                            <div className="font-semibold text-amber-700">🇺🇸 Note: 120V AC</div>
-                          )}
+                        <div className="col-span-full my-3 space-y-1 text-sm text-zinc-600 sm:mt-0">
+                          {stockLines(product).map(line => <div key={line}>{line}</div>)}
+                          {product.details.is120vAc === true && <div className="font-semibold text-amber-800">Note: 120V AC</div>}
                         </div>
-                        
-                        <div className="mt-auto flex flex-col gap-4 pt-5 border-t border-zinc-100/50">
-                          <div className="flex flex-col">
-                            <span className="text-[10px] font-bold text-zinc-400 uppercase">Your Price Excl. VAT</span>
-                            <div className="text-2xl font-black tracking-tight text-amber-600">
-                              {priceLabel(product.your_price_ex_vat)}
-                            </div>
+                        <div className="col-span-full mt-auto flex flex-wrap items-start justify-between gap-3 border-t border-zinc-200 pt-3">
+                          <div>
+                            <span className="text-xs text-zinc-600">Your Price Excl. VAT</span>
+                            <div className="text-xl font-bold tracking-tight text-amber-700">{priceLabel(product.your_price_ex_vat)}</div>
                           </div>
-                          
-                          <div className="flex items-center justify-between">
-                            {product.supplier !== 'enertec' ? <div className="flex flex-col">
-                              <span className="text-[10px] font-bold text-zinc-400 uppercase">List Price Excl. VAT</span>
-                              <div className="text-sm font-bold text-zinc-900">
-                                {priceLabel(product.recommended_retail_ex_vat)}
-                              </div>
-                            </div> : <span />}
-                            <button
-                              onClick={() => addToCart(product.id)}
-                              aria-label={product.your_price_ex_vat === null ? `Request a price for ${product.name} from sales` : productAvailability(product).includes('unknown') ? `Confirm availability of ${product.name} with sales` : isUnavailable(product) ? `${product.name} is not available` : `Add ${product.name} to cart`}
-                              disabled={product.your_price_ex_vat === null || isUnavailable(product) || productAvailability(product).includes('unknown')}
-                              title={product.your_price_ex_vat === null ? 'Price on request' : productAvailability(product).includes('unknown') ? 'Confirm availability with sales' : isUnavailable(product) ? 'Not available to order' : 'Add to cart'}
-                              className="flex h-10 w-10 items-center justify-center rounded-xl bg-zinc-900 text-white transition-all hover:bg-amber-600 hover:scale-110 shadow-lg shadow-zinc-900/10 disabled:cursor-not-allowed disabled:bg-zinc-200 disabled:text-zinc-400 disabled:shadow-none disabled:hover:scale-100 disabled:hover:bg-zinc-200"
-                            >
-                              <ShoppingCart className="h-5 w-5" />
-                            </button>
-                          </div>
+                          {product.supplier !== 'enertec' && <div>
+                            <span className="text-xs text-zinc-600">List Price Excl. VAT</span>
+                            <div className="text-sm font-semibold leading-7">{priceLabel(product.recommended_retail_ex_vat)}</div>
+                          </div>}
+                          <button
+                            type="button" onClick={() => void addToCart(product.id)}
+                            aria-label={priceOnRequest ? `Request a price for ${product.name} from sales` : unknownStock ? `Confirm availability of ${product.name} with sales` : unavailable ? `${product.name} is not available` : `Add ${product.name} to cart`}
+                            disabled={priceOnRequest || unavailable || unknownStock || addingId !== null}
+                            title={action}
+                            className="flex min-h-11 w-full items-center justify-center gap-2 rounded-lg bg-zinc-900 px-3 py-2 text-sm font-semibold text-white hover:bg-zinc-800 disabled:cursor-not-allowed disabled:bg-zinc-100 disabled:text-zinc-600"
+                          >
+                            {!(priceOnRequest || unavailable || unknownStock) && <ShoppingCart aria-hidden="true" size={18} />}
+                            {addingId === product.id ? 'Adding…' : action}
+                          </button>
+                          {addError && addError.id === product.id && <p role="alert" className="text-sm text-red-800">{addError.message}</p>}
                         </div>
                       </div>
                     </div>
-                ))}
+                  );
+                })}
               </div>
               {selectedSupplier === 'home' && !favouritesError && selectedHomeProducts.length === 0 && (
                 <p className="rounded-lg border border-zinc-200 bg-white p-5 text-sm text-zinc-500">
@@ -639,12 +654,11 @@ export default function Home() {
                 </p>
               )}
             </section>
-            </div>
           </div>
         )}
       </main>
       {detailProduct && <ProductDetails key={detailProduct.id} product={detailProduct} stock={stockLines(detailProduct)} onClose={() => setDetailProduct(null)} />}
-      <CartDrawer userId={sessionUser?.id} cart={cart} open={cartOpen} onClose={() => setCartOpen(false)} onChange={setCart} />
+      {cart && <CartDrawer userId={sessionUser?.id} customer={sessionUser?.impersonatedBy ? sessionUser : null} cart={cart} open={cartOpen} onClose={() => setCartOpen(false)} onChange={setCart} />}
 
       <footer className="mt-12 bg-white">
         <div className="w-full h-24 overflow-hidden opacity-50 grayscale hover:grayscale-0 transition-all duration-700">

@@ -4,11 +4,11 @@ export default function ReplenishmentHowItWorksPage() {
   return (
     <main className="min-h-screen bg-zinc-50 text-zinc-950">
       <div className="mx-auto max-w-3xl px-4 py-6">
-        <nav className="mb-6 flex gap-4 border-b border-zinc-200 pb-3 text-sm font-semibold">
+        <nav aria-label="Inventory planning" className="inventory-tabs mb-6 flex flex-wrap gap-4 border-b border-zinc-200 pb-3 text-sm font-semibold">
           <Link href="/admin/replenishment">Replenishment</Link>
           <Link href="/admin/victron-inbound">Inbound</Link>
           <Link href="/admin/victron-stock-minima">Minimums</Link>
-          <span>How recommendations work</span>
+          <span aria-current="page">How recommendations work</span>
         </nav>
         <h1 className="text-2xl font-bold">How recommendations work</h1>
         <div className="mt-5 space-y-6 rounded-lg border border-zinc-200 bg-white p-5 text-sm">
@@ -98,8 +98,9 @@ export default function ReplenishmentHowItWorksPage() {
               <b>Suggested</b>{" "}starts with the 14-day Target, subtracts Stock,
               Inbound and Backorder, adds Quotes reserved on accepted Xero quotes,
               then subtracts Cart. The final value is rounded to the nearest whole
-              unit. Hover over a Suggested value to see its Minimum, 7-day Target,
-              14-day Target and quote reservation.
+              unit. On a phone, open <b>Stock, targets and prices</b> for more
+              detail. On a desktop, hover over a Suggested value to see its
+              Minimum, 7-day Target, 14-day Target and quote reservation.
             </p>
             <p className="mt-2 text-zinc-700">
               A Victron shipment establishes what is expected, not what physically

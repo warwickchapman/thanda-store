@@ -37,7 +37,7 @@ function ForgotPasswordForm() {
   }
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-zinc-50 px-4 py-8 text-zinc-950">
+    <main className="flex min-h-dvh items-center justify-center bg-zinc-50 px-4 py-5 sm:py-8 text-zinc-950">
       <div className="w-full max-w-sm">
         <div className="mb-8 flex items-center gap-3">
           <img src="/logos/logo_icon_color.png" alt="Thanda Store" className="h-11 w-11" />
@@ -66,7 +66,7 @@ function ForgotPasswordForm() {
             {busy ? 'Sending reset link...' : 'Email reset link'}
           </button>
         </form>
-        <Link href={`/login?email=${encodeURIComponent(email)}`} className="mt-4 block text-center text-sm font-semibold text-zinc-600">Back to sign in</Link>
+        <Link href={`/login?email=${encodeURIComponent(email)}`} className="mt-2 flex min-h-11 items-center justify-center text-center text-sm font-semibold text-zinc-600">Back to sign in</Link>
       </div>
     </main>
   );

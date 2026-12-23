@@ -33,7 +33,7 @@ export function VictronApiActivity({ activity, onChanged }: { activity: VictronA
     } catch { setMessage('Unable to check catalogue. Use Check status before retrying.'); }
     finally { setBusy(false); onChanged(); }
   }
-  return <section className="rounded-lg border border-zinc-200 bg-white p-4 text-sm">
+  return <section className="rounded-lg bg-white text-sm sm:border sm:border-zinc-200 sm:p-4">
     <h2 className="font-semibold">Victron API activity</h2>
     <p className="mt-2 text-zinc-600">Catalogue: every four hours. Shipments/backorders: hourly. Stored request history only; viewing this panel makes no Victron calls. Times are South African time.</p>
     {blocked.map(state => <p key={state.scope} className="mt-2 text-amber-900">{state.scope}: paused until {date(state.blocked_until!)} because Victron requested a cooldown.</p>)}
@@ -42,13 +42,19 @@ export function VictronApiActivity({ activity, onChanged }: { activity: VictronA
     <p className="mt-1 text-xs text-zinc-600">Retry makes live requests. At least 15 minutes between attempts; supplier cooldowns cannot be bypassed. Use Check status after a cooldown expires.</p>
     {message && <p role="status" className="mt-2">{message}</p>}
     <details className="mt-3"><summary className="cursor-pointer font-semibold">Request breakdown · last 24 hours</summary>
-      <div className="mt-2 overflow-x-auto"><table className="w-full text-left text-xs"><thead><tr><th>Component / trigger</th><th>Endpoint</th><th>Requests</th><th>429s</th><th>Locally skipped</th></tr></thead><tbody>
-        {activity.usage.map(row => <tr key={`${row.component}:${row.trigger}:${row.endpoint}`} className="border-t"><td className="py-2">{row.component} / {row.trigger}</td><td>{row.endpoint}</td><td>{row.requests}</td><td>{row.throttled}</td><td>{row.skipped}</td></tr>)}
+      <div className="mt-2 overflow-x-auto"><table className="inventory-table inventory-metrics w-full text-left text-sm lg:text-xs"><thead><tr><th>Component / trigger</th><th>Endpoint</th><th>Requests</th><th>429s</th><th>Locally skipped</th></tr></thead><tbody>
+        {activity.usage.map(row => <tr key={`${row.component}:${row.trigger}:${row.endpoint}`} className="border-t">
+          <td className="py-2 max-lg:font-semibold">{row.component} / {row.trigger}</td>
+          <td data-label="Endpoint" className="inventory-wide">{row.endpoint}</td>
+          <td data-label="Requests">{row.requests}</td>
+          <td data-label="429s">{row.throttled}</td>
+          <td data-label="Locally skipped">{row.skipped}</td>
+        </tr>)}
       </tbody></table></div>
       {!activity.usage.length && <p>No requests recorded since monitoring was enabled.</p>}
       <p className="mt-2">Victron’s account allowance is not yet verified. Returned limit headers are retained below; request counts are not a claimed remaining quota.</p>
       {activity.states.filter(state => Object.keys(state.quota).length).map(state => <p key={state.scope} className="mt-1 break-words text-xs">{state.scope}: {Object.entries(state.quota).map(([key, value]) => `${key}: ${value}`).join(' · ')}</p>)}
-      <ul className="mt-2">{activity.recent.map((row, index) => <li key={index}>{date(row.requested_at)} · {row.component} / {row.endpoint} · {row.status || (row.outcome === 'transport_error' ? row.error_kind ? errorLabels[row.error_kind] || 'Request failed' : 'Transport failed (cause not recorded)' : row.outcome === 'internal_error' ? 'Local processing failed' : row.outcome)}{row.retry_at && ` · retry after ${date(row.retry_at)}`}</li>)}</ul>
+      <ul className="mt-2 space-y-3 sm:space-y-1">{activity.recent.map((row, index) => <li key={index}>{date(row.requested_at)} · {row.component} / {row.endpoint} · {row.status || (row.outcome === 'transport_error' ? row.error_kind ? errorLabels[row.error_kind] || 'Request failed' : 'Transport failed (cause not recorded)' : row.outcome === 'internal_error' ? 'Local processing failed' : row.outcome)}{row.retry_at && ` · retry after ${date(row.retry_at)}`}</li>)}</ul>
     </details>
   </section>;
 }

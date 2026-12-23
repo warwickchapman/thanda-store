@@ -28,7 +28,7 @@ const groups = [
 
 export function AdminMenu() {
   const pathname = usePathname();
-  const [open, setOpen] = useState(false);
+  const dialog = useRef<HTMLDialogElement>(null);
   const [catalogueAlert, setCatalogueAlert] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
@@ -39,39 +39,33 @@ export function AdminMenu() {
     window.addEventListener('victron-catalogue-changed', refreshAlert);
     return () => { controller.abort(); window.removeEventListener('victron-catalogue-changed', refreshAlert); };
   }, []);
-  const container = useRef<HTMLDivElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
 
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (event: PointerEvent) => {
-      if (!container.current?.contains(event.target as Node)) setOpen(false);
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') { setOpen(false); trigger.current?.focus(); }
-    };
-    document.addEventListener('pointerdown', onPointerDown);
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('pointerdown', onPointerDown);
-      document.removeEventListener('keydown', onKeyDown);
-    };
-  }, [open]);
+  function close() {
+    dialog.current?.close();
+  }
 
-  return <div ref={container} className="relative shrink-0">
-    <button ref={trigger} type="button" aria-expanded={open} aria-controls="admin-navigation" onClick={() => setOpen(value => !value)} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-zinc-300 bg-white px-4 text-sm font-semibold text-zinc-900 hover:bg-zinc-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900">
-      {open ? <X size={18} aria-hidden="true" /> : <Menu size={18} aria-hidden="true" />}
+  return <div className="shrink-0">
+    <button type="button" aria-haspopup="dialog" aria-controls="admin-navigation" onClick={() => dialog.current?.showModal()} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-zinc-300 bg-white px-4 text-sm font-semibold text-zinc-900 hover:bg-zinc-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900">
+      <Menu size={18} aria-hidden="true" />
       Admin menu{catalogueAlert && <span aria-label="Victron catalogue needs review" className="h-2 w-2 rounded-full bg-amber-600" />}
     </button>
-    {open && <nav id="admin-navigation" aria-label="Admin navigation" className="absolute right-0 z-30 mt-2 w-[min(19rem,calc(100vw-2rem))] overflow-hidden rounded-lg border border-zinc-200 bg-white p-2 shadow-xl">
-      {groups.map(group => <div key={group.label} className="border-b border-zinc-100 px-1 py-2 last:border-b-0">
-        <p className="px-2 pb-1 text-xs font-semibold uppercase tracking-wide text-zinc-500">{group.label}</p>
-        {group.destinations.map(({ href, label }) => {
-          const current = pathname === href || (href === '/admin/users' && pathname.startsWith('/admin/users/'));
-          return <Link key={href} href={href} aria-current={current ? 'page' : undefined} onClick={() => setOpen(false)} className={`block rounded-md px-2 py-2 text-sm font-medium hover:bg-zinc-100 focus-visible:bg-zinc-100 focus-visible:outline-none ${current ? 'bg-zinc-100 text-zinc-950' : 'text-zinc-700'}`}>{label}{href === '/admin/victron-catalogue' && catalogueAlert && <span className="ml-2 text-xs text-amber-800">Needs review</span>}</Link>;
-        })}
-      </div>)}
-      <Link href="/" onClick={() => setOpen(false)} className="block rounded-md px-3 py-2 text-sm font-medium text-zinc-700 hover:bg-zinc-100 focus-visible:bg-zinc-100 focus-visible:outline-none">Back to store</Link>
-    </nav>}
+    <dialog ref={dialog} id="admin-navigation" aria-label="Admin menu"
+      className="m-auto max-h-[90dvh] w-[calc(100%-2rem)] max-w-xl overflow-y-auto overscroll-contain rounded-xl bg-white text-zinc-950 shadow-xl backdrop:bg-zinc-950/40"
+      onClick={event => { if (event.target === event.currentTarget) close(); }}>
+      <div className="sticky top-0 flex items-center justify-between border-b bg-white py-1 pl-4 pr-2">
+        <h2 className="font-bold">Admin menu</h2>
+        <button type="button" onClick={close} aria-label="Close admin menu" className="grid size-11 place-items-center rounded-md hover:bg-zinc-100"><X size={20} aria-hidden="true" /></button>
+      </div>
+      <nav aria-label="Admin navigation" className="grid gap-3 p-3 sm:grid-cols-2">
+        {groups.map(group => <div key={group.label}>
+          <p className="px-2 pb-1 text-xs font-semibold uppercase tracking-wide text-zinc-500">{group.label}</p>
+          {group.destinations.map(({ href, label }) => {
+            const current = pathname === href || (href === '/admin/users' && pathname.startsWith('/admin/users/'));
+            return <Link key={href} href={href} aria-current={current ? 'page' : undefined} onClick={close} className={`flex min-h-11 flex-wrap items-center gap-x-2 rounded-md px-2 text-sm font-medium hover:bg-zinc-100 focus-visible:bg-zinc-100 ${current ? 'bg-zinc-100 text-zinc-950' : 'text-zinc-700'}`}>{label}{href === '/admin/victron-catalogue' && catalogueAlert && <span className="text-xs text-amber-800">Needs review</span>}</Link>;
+          })}
+        </div>)}
+        <Link href="/" onClick={close} className="flex min-h-11 items-center justify-center rounded-lg border text-sm font-semibold hover:bg-zinc-100 sm:col-span-2">Back to store</Link>
+      </nav>
+    </dialog>
   </div>;
 }

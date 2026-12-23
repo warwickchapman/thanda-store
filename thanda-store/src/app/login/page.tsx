@@ -80,7 +80,7 @@ function LoginForm() {
   }
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-zinc-50 px-4 py-8 text-zinc-950">
+    <main className="flex min-h-dvh items-center justify-center bg-zinc-50 px-4 py-5 sm:py-8 text-zinc-950">
       <div className="w-full max-w-sm">
         <div className="mb-8 flex items-center gap-3">
           <img src="/logos/logo_icon_color.png" alt="Thanda Store" className="h-11 w-11" />
@@ -126,7 +126,7 @@ function LoginForm() {
                 autoComplete="current-password"
                 className="h-11 w-full rounded-md border border-zinc-300 px-3 text-base outline-none focus:border-zinc-950"
               />
-              <a href={`/forgot-password?email=${encodeURIComponent(email)}`} className="mt-2 inline-block text-sm font-semibold text-zinc-600 hover:text-zinc-950">
+              <a href={`/forgot-password?email=${encodeURIComponent(email)}`} className="inline-flex min-h-11 items-center text-sm font-semibold text-zinc-600 hover:text-zinc-950">
                 Forgot password?
               </a>
             </div>

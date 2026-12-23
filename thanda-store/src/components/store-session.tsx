@@ -8,6 +8,7 @@ type SessionUser = {
   email: string;
   organisationName: string;
   role: string;
+  canManageUsers: boolean;
   apiEnabled: boolean;
   impersonatedBy?: { email: string } | null;
 };

@@ -58,9 +58,9 @@ function ProductEditor({ draft, onCancel, onSaved }: { draft: Draft; onCancel: (
     <h2 className="text-lg font-bold">{draft.id ? 'Edit store product' : 'Prepare your store product'}</h2>
     <p className="mt-1 text-sm text-zinc-500">Xero item code: <strong className="text-zinc-700">{draft.sku}</strong>. Changes here are saved in the Store.</p>
     <form onSubmit={submit} className="mt-5">
-      <fieldset disabled={busy} className="grid gap-6 md:grid-cols-[15rem_1fr]">
+      <fieldset disabled={busy} className="grid min-w-0 grid-cols-1 gap-6 md:grid-cols-[15rem_minmax(0,1fr)]">
         <div>
-          <div className="flex aspect-square items-center justify-center overflow-hidden rounded-lg border border-zinc-200 bg-zinc-50">
+          <div className="mx-auto flex aspect-square max-w-60 items-center justify-center overflow-hidden rounded-lg border border-zinc-200 bg-zinc-50">
             {/* Uploaded photos and stored media are already bounded and converted by the server. */}
             {/* eslint-disable-next-line @next/next/no-img-element */}
             {preview ? <img src={preview} alt="Product photograph preview" className="h-full w-full object-contain" /> : <span className="text-sm text-zinc-400">No photograph yet</span>}
@@ -94,14 +94,14 @@ function ProductEditor({ draft, onCancel, onSaved }: { draft: Draft; onCancel: (
           <div><label htmlFor="store-product-description" className="block text-sm font-semibold">Description</label><textarea id="store-product-description" name="description" required maxLength={10000} rows={6} defaultValue={draft.description} className={`${field} text-sm`} /></div>
           <label className="block text-sm font-semibold">Category<input name="category" list="store-product-categories" required maxLength={100} defaultValue={draft.category} className={field} /></label>
           <datalist id="store-product-categories">{['Batteries', 'Solar panels', 'Inverters', 'Solar charge controllers', 'Cables & connectors', 'Monitoring', 'Other accessories', 'Other products'].map(category => <option key={category} value={category} />)}</datalist>
-          <label className="block text-sm font-semibold">Selling price (ZAR, excluding VAT)<input name="price" type="number" required min="0.01" max="9999999999.99" step="0.01" defaultValue={draft.price} className={field} /></label>
+          <label className="block text-sm font-semibold">Selling price (ZAR, excluding VAT)<input name="price" type="number" inputMode="decimal" required min="0.01" max="9999999999.99" step="0.01" defaultValue={draft.price} className={field} /></label>
           <p className="text-sm text-zinc-500">This is the final unit price before VAT. Company discounts do not reduce it. Confirm the suggested Xero price before saving.</p>
           <label className="flex items-center gap-2 text-sm font-semibold"><input type="checkbox" name="visible" defaultChecked={!draft.hidden} className="h-4 w-4" />Visible in the store</label>
           <p className="text-xs text-zinc-500">Listed under Thanda. Stock follows the saved Xero inventory; untracked items show stock unknown.</p>
         </div>
       </fieldset>
       {error && <p role="alert" className="mt-4 rounded-md bg-red-50 p-3 text-sm text-red-800">{error}</p>}
-      <div className="mt-6 flex justify-end gap-3 border-t border-zinc-100 pt-4">
+      <div className="mt-6 flex flex-wrap justify-end gap-3 border-t border-zinc-100 pt-4">
         <button type="button" disabled={busy} className={button} onClick={onCancel}>Cancel</button>
         <button type="submit" disabled={busy} className="rounded-md bg-zinc-950 px-5 py-2 text-sm font-semibold text-white hover:bg-zinc-800 disabled:opacity-50">{busy ? 'Saving…' : draft.id ? 'Save changes' : 'Add to store'}</button>
       </div>
@@ -146,20 +146,20 @@ export function StoreProductsAdmin() {
     <header className="mb-6 flex flex-wrap items-end justify-between gap-3 border-b border-zinc-200 pb-4"><div><h1 className="text-2xl font-bold">Products</h1><p className="text-sm text-zinc-500">Add products from Xero and prepare them for your store.</p></div><AdminMenu /></header>
     {message && <p role="status" className="mb-4 rounded-md border border-green-200 bg-green-50 p-3 text-sm text-green-900">{message}</p>}
     {draft ? <ProductEditor key={draft.id || draft.itemId} draft={draft} onCancel={() => setDraft(null)} onSaved={saved => { setDraft(null); setMessage(saved); setTab('store'); setResults(null); void loadStore(); }} /> : <>
-      <div className="mb-5 flex gap-2" aria-label="Product source">
+      <div className="mb-5 grid grid-cols-2 gap-2 sm:flex" aria-label="Product source">
         <button type="button" disabled={busy} aria-pressed={tab === 'xero'} onClick={() => { setTab('xero'); setError(''); }} className={`${button} ${tab === 'xero' ? 'bg-zinc-200' : 'bg-white'}`}>Add from Xero</button>
         <button type="button" disabled={busy} aria-pressed={tab === 'store'} onClick={() => { setTab('store'); void loadStore(); }} className={`${button} ${tab === 'store' ? 'bg-zinc-200' : 'bg-white'}`}>Added from Xero</button>
       </div>
       {tab === 'xero' ? <section>
         <form onSubmit={search} className="rounded-lg border border-zinc-200 bg-white p-4">
           <label htmlFor="xero-product-query" className="text-sm font-semibold">Find a Xero product or service</label>
-          <div className="mt-2 flex gap-2"><input id="xero-product-query" required minLength={2} maxLength={100} value={query} onChange={event => setQuery(event.target.value)} placeholder="Search item code, name or description" className={`${field} mt-0 min-w-0`} /><button disabled={busy} className={button}>{busy ? 'Searching…' : 'Search'}</button></div>
+          <div className="mt-2 grid grid-cols-1 gap-2 sm:flex"><input id="xero-product-query" type="search" required minLength={2} maxLength={100} value={query} onChange={event => setQuery(event.target.value)} placeholder="Code, name or description" className={`${field} mt-0 min-w-0`} /><button disabled={busy} className={button}>{busy ? 'Searching…' : 'Search'}</button></div>
           <p className="mt-2 text-xs text-zinc-500">Searches the saved Thanda Xero products and services marked for sale. Newly created Xero items appear after the next sync.</p>
         </form>
         {results && <>
           <p className="my-4 text-sm text-zinc-500">{results.total} matching {results.total === 1 ? 'item' : 'items'}{results.total > 50 ? ' · Showing the first 50; narrow your search for more.' : ''} · Xero observed {new Date(results.observedAt).toLocaleString('en-ZA', { timeZone: 'Africa/Johannesburg' })} SAST</p>
           {!results.items.length && <p className="rounded-lg border border-zinc-200 bg-white p-5 text-sm">No matching items. Try another code or name, or check that the item is marked for sale in Xero.</p>}
-          <ul className="space-y-2">{results.items.map(item => <li key={item.itemId} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-zinc-200 bg-white p-4">
+          <ul className="space-y-2">{results.items.map(item => <li key={item.itemId} className="grid grid-cols-1 gap-3 rounded-lg border border-zinc-200 bg-white p-4 sm:flex sm:items-center sm:justify-between">
             <div className="min-w-0 flex-1"><p className="text-xs font-semibold text-zinc-500">{item.sku}</p><h2 className="font-semibold">{item.name}</h2><p className="mt-1 line-clamp-2 whitespace-pre-line text-sm text-zinc-500">{item.description}</p>
               {item.replacedBy.length > 0 && <p className="mt-1 text-xs text-amber-800">Replaced by {item.replacedBy.join(', ')}. Check the current item before adding this code.</p>}
               {item.replaces.length > 0 && <p className="mt-1 text-xs text-zinc-500">Replaces {item.replaces.join(', ')}.</p>}
@@ -171,7 +171,7 @@ export function StoreProductsAdmin() {
       </section> : <section>
         <p className="mb-3 text-sm text-zinc-500">Products added through this page. Supplier-managed catalogue products keep their existing import process.</p>
         <label className="text-sm font-semibold">Find an added product<input value={storeFilter} onChange={event => setStoreFilter(event.target.value)} placeholder="Item code or name" className={field} /></label>
-        {busy ? <p role="status" className="py-5 text-sm">Loading products…</p> : !error && <ul className="mt-4 space-y-2">{filtered.map(product => <li key={product.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-zinc-200 bg-white p-4"><div><p className="text-xs text-zinc-500">{product.sku} · {product.hidden ? 'Hidden' : 'Visible'}</p><h2 className="font-semibold">{product.name}</h2><p className="mt-1 text-sm text-zinc-500">{new Intl.NumberFormat('en-ZA', { style: 'currency', currency: 'ZAR' }).format(Number(product.price))} excl. VAT</p></div><button className={button} onClick={() => { setMessage(''); setDraft(product); }}>Edit product</button></li>)}{!filtered.length && <li className="rounded-lg border border-zinc-200 bg-white p-5 text-sm">{products.length ? 'No matching products.' : 'No products added here yet. Use Add from Xero to get started.'}</li>}</ul>}
+        {busy ? <p role="status" className="py-5 text-sm">Loading products…</p> : !error && <ul className="mt-4 space-y-2">{filtered.map(product => <li key={product.id} className="grid grid-cols-1 gap-3 rounded-lg border border-zinc-200 bg-white p-4 sm:flex sm:items-center sm:justify-between"><div className="min-w-0 flex-1"><p className="text-xs text-zinc-500">{product.sku} · {product.hidden ? 'Hidden' : 'Visible'}</p><h2 className="font-semibold">{product.name}</h2><p className="mt-1 text-sm text-zinc-500">{new Intl.NumberFormat('en-ZA', { style: 'currency', currency: 'ZAR' }).format(Number(product.price))} excl. VAT</p></div><button className={button} onClick={() => { setMessage(''); setDraft(product); }}>Edit product</button></li>)}{!filtered.length && <li className="rounded-lg border border-zinc-200 bg-white p-5 text-sm">{products.length ? 'No matching products.' : 'No products added here yet. Use Add from Xero to get started.'}</li>}</ul>}
       </section>}
       {error && <p role="alert" className="mt-4 rounded-md bg-red-50 p-3 text-sm text-red-800">{error} {tab === 'store' && <button type="button" className="underline" onClick={() => void loadStore()}>Retry</button>}</p>}
       <RenogySkuSuccessions />

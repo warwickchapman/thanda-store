@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./admin/inventory.css";
 
 :root {
   --background: #ffffff;
@@ -35,6 +36,37 @@ body {
   color: var(--foreground);
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
+  /* Emails, references and supplier codes can be longer than a phone screen. */
+  overflow-wrap: anywhere;
+}
+
+@layer base {
+  :where(input, select, textarea, fieldset) {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  /* In WebKit a long native option can widen the page even when the
+     select itself measures correctly. Keep its paint inside the control. */
+  select {
+    contain: paint;
+  }
+}
+
+@media (width < 48rem), (pointer: coarse) {
+  /* Keep Safari from zooming on focus. Pinch zoom stays available. */
+  :where(input:not([type="checkbox"], [type="radio"], [type="hidden"], [type="file"]), select, textarea) {
+    font-size: max(1rem, 16px);
+    min-height: 2.75rem;
+  }
+
+  :where(button, a.inline-flex, label:has(> input:is([type="checkbox"], [type="radio"]))) {
+    min-height: 2.75rem;
+  }
+}
+
+html:has(dialog:modal) {
+  overflow: hidden;
 }
 
 .glass {
@@ -45,15 +77,4 @@ body {
 
 .hero-gradient {
   background: linear-gradient(to bottom, transparent, var(--background));
-}
-
-/* Inventory planning column cues: scoped to its uniquely sized table. */
-table.min-w-\[1190px\] :is(th, td):nth-child(4) {
-  background-color: #fef2f2;
-  color: #991b1b;
-}
-
-table.min-w-\[1190px\] :is(th, td):nth-child(6) {
-  background-color: #f0fdf4;
-  color: #166534;
 }

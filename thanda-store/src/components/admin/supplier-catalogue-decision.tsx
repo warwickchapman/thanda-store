@@ -114,10 +114,10 @@ export function SupplierCatalogueDecision({ sku, episode, review = null, onChang
     </div> : <>
       <button type="button" disabled={busy || !episode || awaitingReview} aria-label={`Record supplier reply for ${sku}`} aria-expanded={open} aria-controls={id} className={button} onClick={() => { setOpen(value => !value); setError(''); setMessage(''); }}>Record supplier reply</button>
       {open && <form id={id} className="space-y-3 rounded-md border border-zinc-200 bg-zinc-50 p-3" onSubmit={event => { event.preventDefault(); void save(); }}>
-        <fieldset disabled={busy || !episode} className="space-y-3">
+        <fieldset disabled={busy || !episode} className="min-w-0 space-y-3">
           <label className="block font-semibold" htmlFor={`${id}-decision`}>Supplier status for {sku}</label>
           <select id={`${id}-decision`} value={decision} onChange={event => setDecision(event.target.value as 'temporary' | 'discontinued')} className="w-full rounded-md border border-zinc-300 bg-white px-3 py-2 font-normal">
-            <option value="temporary">Temporarily unavailable — review again in 90 days</option>
+            <option value="temporary">Temporarily unavailable</option>
             <option value="discontinued">Discontinued</option>
           </select>
           <label className="block font-semibold" htmlFor={`${id}-note`}>Supplier reply or reference</label>

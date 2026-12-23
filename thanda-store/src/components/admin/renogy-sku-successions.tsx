@@ -82,13 +82,13 @@ export function RenogySkuSuccessions() {
     <summary className="cursor-pointer px-4 py-4 text-sm font-semibold">Renogy SKU replacements</summary>
     <div className="border-t border-zinc-100 p-4">
       <p className="text-sm text-zinc-600">Record a confirmed replacement when Renogy changes an item code. The previous product stays available while it has trustworthy positive stock; otherwise the current replacement is shown. Stock, prices and sales history remain under their original SKUs.</p>
-      <div className="mt-3 flex items-center justify-between gap-3">
+      <div className="mt-3 grid grid-cols-1 gap-3 sm:flex sm:items-center sm:justify-between">
         <p id="renogy-sku-help" className="text-xs text-zinc-500">Search the saved Renogy catalogue by item code or name, then choose a SKU.</p>
         <button type="button" disabled={busy} className={button} onClick={() => void refresh()}>{busy ? 'Loading…' : 'Refresh'}</button>
       </div>
       {listing && <>
         <form className="mt-4" onSubmit={save}>
-          <fieldset disabled={busy} className="grid items-start gap-4 sm:grid-cols-2">
+          <fieldset disabled={busy} className="grid min-w-0 grid-cols-1 items-start gap-4 sm:grid-cols-2">
             <label className="text-sm font-semibold">Previous SKU
               <input required maxLength={150} value={predecessorSku} onChange={event => setPredecessorSku(event.target.value)} list="renogy-previous-skus" autoComplete="off" aria-describedby="renogy-sku-help" placeholder="Search previous item" className={field} />
               {previous && <span className="mt-1 block text-xs font-normal text-zinc-500">{previous.name}{previous.hidden ? ' · Hidden' : ''}</span>}

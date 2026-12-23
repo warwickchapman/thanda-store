@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Save } from "lucide-react";
+import { ChevronDown, ChevronUp, Save } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
 type Item = {
@@ -168,12 +168,12 @@ export default function VictronStockMinimaPage() {
               SKU.
             </p>
           </div>
-          <Link href="/" className="text-sm font-semibold text-zinc-700">
+          <Link href="/" className="inline-flex min-h-11 shrink-0 items-center text-sm font-semibold text-zinc-700">
             Back to store
           </Link>
         </div>
         <nav
-          className="mb-6 flex gap-1 border-b border-zinc-200"
+          className="inventory-tabs mb-6 flex flex-wrap gap-1 border-b border-zinc-200"
           aria-label="Inventory planning"
         >
           <Link
@@ -188,7 +188,7 @@ export default function VictronStockMinimaPage() {
           >
             Inbound
           </Link>
-          <span className="border-b-2 border-zinc-950 px-4 py-2 text-sm font-bold">
+          <span aria-current="page" className="border-b-2 border-zinc-950 px-4 py-2 text-sm font-bold">
             Minimums
           </span>
           <Link
@@ -226,7 +226,7 @@ export default function VictronStockMinimaPage() {
         </div>
         <div className="mb-5 flex flex-col justify-between gap-3 rounded-lg border border-zinc-200 bg-white p-4 shadow-sm sm:flex-row sm:items-end">
           <div className="flex flex-1 flex-col gap-3 sm:flex-row">
-            <label className="grid flex-1 gap-1 text-sm font-semibold">
+            <label className="grid min-w-0 flex-1 grid-cols-1 gap-1 text-sm font-semibold">
               Find SKU or product
               <input
                 value={query}
@@ -236,7 +236,7 @@ export default function VictronStockMinimaPage() {
               />
             </label>
             {view === "edit" ? (
-              <label className="flex h-10 items-center gap-2 self-end text-sm font-semibold">
+              <label className="flex h-10 items-center gap-2 text-sm font-semibold sm:self-end">
                 <input
                   type="checkbox"
                   checked={showConfiguredOnly}
@@ -247,7 +247,7 @@ export default function VictronStockMinimaPage() {
                 Configured only
               </label>
             ) : (
-              <label className="grid gap-1 text-sm font-semibold">
+              <label className="grid min-w-0 grid-cols-1 gap-1 text-sm font-semibold">
                 Show
                 <select
                   value={reviewFilter}
@@ -281,7 +281,7 @@ export default function VictronStockMinimaPage() {
         </div>
         {view === "edit" ? (
           <section className="overflow-x-auto rounded-lg border border-zinc-200 bg-white shadow-sm">
-            <table className="min-w-[700px] w-full text-sm">
+            <table className="inventory-table min-w-[700px] w-full text-sm">
               <thead className="bg-zinc-50 text-left text-xs uppercase tracking-wide text-zinc-500">
                 <tr>
                   <th className="px-4 py-3">SKU</th>
@@ -294,8 +294,10 @@ export default function VictronStockMinimaPage() {
                   <tr key={item.sku} className="border-t border-zinc-100">
                     <td className="px-4 py-3 font-bold">{item.sku}</td>
                     <td className="px-4 py-3 text-zinc-700">{item.name}</td>
-                    <td className="px-4 py-2 text-right">
+                    <td data-label="Minimum KZN stock" className="inventory-wide flex items-center justify-between gap-2 px-4 py-2 text-right lg:table-cell">
                       <input
+                        aria-label={`Minimum KZN stock for ${item.sku}`}
+                        inputMode="numeric"
                         type="number"
                         min="0"
                         step="1"
@@ -321,8 +323,16 @@ export default function VictronStockMinimaPage() {
             <p className="mb-3 text-sm text-zinc-600">
               Review exception floors against invoiced sales. Flags are prompts for review, not automatic changes.
             </p>
+            <div className="mb-3 flex gap-2 lg:hidden">
+              <select aria-label="Sort minimum review by" value={reviewSortKey} onChange={event => selectReviewSort(event.target.value as ReviewSortKey)} className="min-h-11 min-w-0 flex-1 rounded-md border border-zinc-300 bg-white px-2 text-sm">
+                {reviewColumns.map(column => <option key={column.key} value={column.key}>{column.label}</option>)}
+              </select>
+              <button type="button" onClick={() => selectReviewSort(reviewSortKey)} className="min-h-11 rounded-md border border-zinc-300 bg-white px-2 text-sm font-semibold">
+                {reviewSortDirection === "asc" ? "Ascending" : "Descending"}
+              </button>
+            </div>
             <section className="overflow-x-auto rounded-lg border border-zinc-200 bg-white shadow-sm">
-              <table className="min-w-[1050px] w-full text-sm">
+              <table className="inventory-table w-full text-sm lg:[&_th]:whitespace-nowrap lg:max-xl:[&_:is(td,th)]:px-2">
                 <thead className="bg-zinc-50 text-left text-xs uppercase tracking-wide text-zinc-500">
                   <tr>
                     {reviewColumns.map((column) => (
@@ -333,7 +343,7 @@ export default function VictronStockMinimaPage() {
                           className={`inline-flex items-center gap-1 hover:text-zinc-950 ${column.align === "left" ? "" : "w-full justify-end"}`}
                         >
                           {column.label}
-                          {reviewSortKey === column.key && (reviewSortDirection === "asc" ? " ↑" : " ↓")}
+                          {reviewSortKey === column.key && (reviewSortDirection === "asc" ? <ChevronUp aria-label="Ascending" size={16} /> : <ChevronDown aria-label="Descending" size={16} />)}
                         </button>
                       </th>
                     ))}
@@ -354,13 +364,13 @@ export default function VictronStockMinimaPage() {
                           <p className="font-bold">{item.currentCatalogueSku || item.sku}</p>
                           <p className="text-zinc-600">{item.name || "No current Victron catalogue product"}</p>
                         </td>
-                        <td className="px-4 py-3 text-right font-semibold text-red-800">{formatNumber(item.minimumStock)}</td>
-                        <td className="px-4 py-3 text-right">{formatNumber(item.sales90)}</td>
-                        <td className="px-4 py-3 text-right">{formatNumber(item.sales30)}</td>
-                        <td className="px-4 py-3 text-right">{formatNumber(item.target14)}</td>
-                        <td className="px-4 py-3 text-right">{item.minimumCoverDays === null ? "—" : `${formatNumber(item.minimumCoverDays, 1)} days`}</td>
-                        <td className="px-4 py-3 font-mono text-xs text-violet-800">{item.predecessorSkus.length ? item.predecessorSkus.join(", ") : "—"}</td>
-                        <td className="px-4 py-3">
+                        <td data-label="Minimum" className="px-4 py-3 text-right font-semibold text-red-800">{formatNumber(item.minimumStock)}</td>
+                        <td data-label="90-day sales" className="px-4 py-3 text-right">{formatNumber(item.sales90)}</td>
+                        <td data-label="30-day sales" className="px-4 py-3 text-right">{formatNumber(item.sales30)}</td>
+                        <td data-label="14-day target" className="px-4 py-3 text-right">{formatNumber(item.target14)}</td>
+                        <td data-label="Min cover" className="px-4 py-3 text-right">{item.minimumCoverDays === null ? "—" : `${formatNumber(item.minimumCoverDays, 1)} days`}</td>
+                        <td data-label="Predecessors" className="px-4 py-3 font-mono text-xs text-violet-800">{item.predecessorSkus.length ? item.predecessorSkus.join(", ") : "—"}</td>
+                        <td data-label="Review flags" className="inventory-wide px-4 py-3">
                           {flags.length ? (
                             <div className="flex flex-wrap gap-1">
                               {flags.map((flag) => <span key={flag} className="rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-xs font-semibold text-amber-900">{flag}</span>)}

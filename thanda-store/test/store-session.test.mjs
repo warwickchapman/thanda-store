@@ -209,18 +209,68 @@ test('shared header shows exact login email and company for admins and buyers', 
   }
 });
 
-test('impersonated header shows the customer, while the banner identifies the acting admin', () => {
+test('customer view keeps both identities and the return action in a single banner', () => {
   const customer = { ...user, impersonatedBy: { email: 'admin@example.test' } };
   const session = { status: 'signed-in', user: customer };
-  assert(header(session).includes('aria-label="Customer being viewed"'));
+  assert(!header(session).includes(user.email), 'The search header should not duplicate the banner');
   assert(!header(session).includes(customer.impersonatedBy.email));
   const { ImpersonationBanner } = load('../src/components/impersonation-banner.tsx', {
     '@/components/store-session': { useStoreSession: () => session },
     react: { useState: initial => [initial, () => {}] },
   });
   const html = renderToStaticMarkup(jsx.jsx(ImpersonationBanner, {}));
+  assert(html.includes('aria-label="Customer being viewed"'));
+  assert(html.includes('Return to admin'));
+  assert(html.includes(user.organisationName));
   assert(html.includes(`Viewing as ${user.email}`));
   assert(html.includes(`Acting admin: ${customer.impersonatedBy.email}`));
+});
+
+test('return to admin stays available until the server confirms customer view ended', async () => {
+  const destinations = [];
+  const requests = [];
+  const responses = [
+    Response.json({ error: 'Please retry.' }, { status: 503 }),
+    new Response('<html>Sign in</html>'),
+    Response.json({ ok: true, target: { id: user.id } }),
+    Response.json({ ok: true, target: null }),
+  ];
+  let cursor;
+  const state = [];
+  const session = { user: { ...user, impersonatedBy: { email: 'admin@example.test' } } };
+  const { ImpersonationBanner } = load('../src/components/impersonation-banner.tsx', {
+    '@/components/store-session': { useStoreSession: () => session },
+    react: { useState(initial) {
+      const index = cursor++;
+      if (!(index in state)) state[index] = initial;
+      return [state[index], value => { state[index] = value; }];
+    } },
+  }, {
+    window: { location: { replace: path => destinations.push(path) } },
+    fetch: async (url, options) => {
+      requests.push([url, options.method]);
+      return responses.shift();
+    },
+  });
+  function render() {
+    cursor = 0;
+    return ImpersonationBanner();
+  }
+  const button = () => render().props.children[0].props.children.find(child => child.type === 'button');
+  for (let remaining = responses.length; remaining; remaining--) {
+    assert.equal(button().props.disabled, false);
+    button().props.onClick();
+    assert.equal(button().props.disabled, true);
+    await new Promise(setImmediate);
+    if (responses.length) {
+      assert.deepEqual(destinations, []);
+      assert.match(renderToStaticMarkup(render()), /role="alert"/);
+    }
+  }
+  assert.deepEqual(requests, Array(4).fill(['/api/admin/impersonation', 'DELETE']));
+  assert.deepEqual(destinations, ['/admin/users']);
+  session.user = user;
+  assert.equal(render(), null);
 });
 
 test('header distinguishes pending, unavailable and expired session details without inventing a user', () => {

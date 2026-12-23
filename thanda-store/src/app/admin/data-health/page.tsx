@@ -89,7 +89,7 @@ function Recovery({ source }: { source: HealthSource }) {
     {issues.length > 0 && <details>
       <summary className="cursor-pointer text-sm font-semibold">{source.id === 'thanda' ? 'Stock records to check' : 'Affected records'} ({issues.length})</summary>
       <input aria-label={`Find affected ${source.label} SKU`} placeholder="Find SKU, name or issue" value={query} onChange={event => { setQuery(event.target.value); setLimit(25); }} className="mt-3 w-full rounded-md border border-zinc-300 px-3 py-2 text-sm" />
-      <ul className="mt-2 max-h-96 divide-y divide-zinc-200 overflow-y-auto">{filtered.slice(0, limit).map(item => <li key={item.sku} className="py-3 text-sm">
+      <ul className="mt-2 divide-y divide-zinc-200 sm:max-h-96 sm:overflow-y-auto">{filtered.slice(0, limit).map(item => <li key={item.sku} className="py-3 text-sm">
         <p><b>{item.sku}</b> · {item.name}</p>
         <p className="mt-1 text-amber-900">{item.reason}</p>
         <p className="mt-2 text-zinc-700">{item.remedy}</p>
@@ -144,7 +144,7 @@ function NextStep({ source, pauseUntil = null, onChanged = () => {} }: { source:
       <p><span className="font-semibold">{pendingLifecycle} {pendingLifecycle === 1 ? 'product needs' : 'products need'} archive checks in Thanda.</span> Check stock and outstanding orders in Thanda’s Xero. Archive eligible items there, then choose Record completed archive in catalogue review.</p>
       {!!source.lifecycleActionItems?.length && <ul className="divide-y divide-zinc-200">{source.lifecycleActionItems.map(item => <li key={item.sku} className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3 py-2">
         <div className="min-w-0"><b>{item.sku}</b><p className="mt-1 text-xs text-zinc-600">{item.name}</p></div>
-        <Link href={`/admin/victron-catalogue?company=thanda-solar&kind=archive&sku=${encodeURIComponent(item.sku)}`} aria-label={`Review archive candidate ${item.sku}`} className="shrink-0 rounded-md border border-zinc-300 bg-white px-3 py-2 font-semibold text-sky-800">Review</Link>
+        <Link href={`/admin/victron-catalogue?company=thanda-solar&kind=archive&sku=${encodeURIComponent(item.sku)}`} aria-label={`Review archive candidate ${item.sku}`} className="inline-flex min-h-11 shrink-0 items-center rounded-md border border-zinc-300 bg-white px-3 py-2 font-semibold text-sky-800">Review</Link>
       </li>)}</ul>}
       <Link href={source.lifecycleReviewUrl || '/admin/victron-catalogue?company=thanda-solar&kind=archive'} className="inline-block font-semibold text-sky-800 underline">Open all Thanda archive candidates</Link>
       <p className="text-xs text-zinc-600">The full archive list also includes Xero items outside the Store catalogue.</p>
@@ -228,7 +228,7 @@ export default function DataHealthPage() {
     <div className="flex flex-wrap items-start justify-between gap-4">
       <div><h1 className="text-2xl font-bold">Data health</h1><p className="mt-2 max-w-2xl text-sm text-zinc-600">See what needs attention in Thanda’s stock records and supplier updates. Sensible’s Xero catalogue is separate from the Store’s physical stock.</p><Link href="/admin/victron-catalogue?company=thanda-solar" className="mt-2 inline-block text-sm font-semibold text-sky-800 underline">Manage Victron products in catalogue review</Link></div><AdminMenu />
     </div>
-    <button type="button" disabled={loading} onClick={() => { backgroundChecks.current = 0; setLoading(true); setAttempt(value => value + 1); }} className="min-h-11 rounded-lg border border-zinc-300 bg-white px-4 text-sm font-semibold text-zinc-900 disabled:opacity-50">{loading ? 'Checking…' : 'Check status'}</button>
+    <button type="button" disabled={loading} onClick={() => { backgroundChecks.current = 0; setLoading(true); setAttempt(value => value + 1); }} className="min-h-11 w-full rounded-lg border border-zinc-300 bg-white px-4 sm:w-auto text-sm font-semibold text-zinc-900 disabled:opacity-50">{loading ? 'Checking…' : 'Check status'}</button>
     <p className="text-xs text-zinc-500">Check status reads saved data. It makes no new requests to Xero or suppliers. An overdue Thanda stock import may be queued using saved Xero records.</p>
     {error && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">{error} Use Check status to retry.</p>}
     {!loading && !error && <HealthSummary sources={sources} stockRefresh={stockRefresh} />}
