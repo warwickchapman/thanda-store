@@ -4,6 +4,7 @@ All notable production-facing changes are recorded here. This project does not y
 
 ## Unreleased
 
+- Store deployments that reinstall dependencies now skip backup folders during type checking. This prevents a saved copy of an old dependency from blocking a release.
 - The Store now fits phone screens across the catalogue, sign-in, enquiries, accounts, quote copying, API access and administration. Product names, long customer addresses and references wrap. Larger form controls reduce unwanted zoom when typing on iPhones.
 - User managers can tap **View as customer** from the Store, search immediately, and start from Users, Companies or a buyer’s details. A pinned banner identifies both accounts and keeps **Return to admin** available through quote confirmation. The cart identifies the customer before submission. Password and setup email actions now ask for confirmation.
 - On phones, the catalogue keeps the menu and cart within reach as you scroll. Choose a brand, use **Filters**, and type a quantity directly in the cart or adjust it one unit at a time. Accounts shows document actions together on each card.

@@ -2,6 +2,8 @@
 
 # dependencies
 /node_modules
+/node_modules.predeploy/
+/node_modules.failed.*/
 /.pnp
 .pnp.*
 .yarn/*
@@ -15,6 +17,8 @@
 
 # next.js
 /.next/
+/.next.predeploy/
+/.next.failed.*/
 /out/
 
 # production

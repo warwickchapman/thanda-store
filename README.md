@@ -935,6 +935,8 @@ bash deploy/deploy-store.sh
 
 The command reads the local Xero health note, refuses dirty tracked source or a divergent Git history, and uses a lock to prevent overlapping deployments. It stops the Store while Next.js replaces `.next`, builds the fetched `origin/main` commit, restarts PM2, and verifies the login page and its CSS before removing the previous build. This creates a short planned interruption during the build rather than serving a half-built page. If the build or health check fails, it restores the previous commit and build and attempts to restart it. A changed lockfile uses `npm ci`; ordinary source changes do not reinstall dependencies. Runtime product images remain in place.
 
+The deployment keeps the previous build and dependencies in `.next.predeploy` and `node_modules.predeploy` until the new Store passes its checks. A rollback can leave timestamped `.next.failed.*` and `node_modules.failed.*` directories for inspection. Keep these directories out of TypeScript and Git so a retry checks only the application source.
+
 PM2 must run `node_modules/next/dist/bin/next start` directly with watch disabled. Running `npm run start` through a shell wrapper or enabling PM2 watch can leave an orphaned Next process on port 3000 when a build changes files. The deploy command checks this setting before stopping the service.
 
 Verify after deployment or a recovery:
