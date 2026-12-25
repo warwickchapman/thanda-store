@@ -19,34 +19,82 @@ url.searchParams.set('options', `-c search_path=${schema}`);
 const pool = new pg.Pool({ connectionString: url.toString() });
 const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'renogy-auth-test-'));
 const tokenFile = path.join(directory, 'token.json');
+const email = 'test@example.test';
 const password = ' SYNTHETIC_SECRET with spaces ';
+const ticket = 'synthetic-prelogin-ticket';
+const uuid = 'synthetic-account-uuid';
+const freshToken = 'fresh-test-token';
+const expiredToken = 'expired-test-token';
+const expiredCachedToken = 'expired-cached-test-token';
+const accountRoutes = {
+  info: '/api/sc/portal/account/info',
+  prelogin: '/api/sc/portal/account/h7q3v9x2d5k8n4p',
+  list: '/api/sc/portal/account/c8n4p6w1y7r3f9z',
+  session: '/api/sc/portal/account/b5t9j3l8s2v6q4x',
+};
+const renewalRequests = [accountRoutes.info, accountRoutes.prelogin, accountRoutes.list, accountRoutes.session, accountRoutes.info];
 let mode = 'success';
 const requests = [];
+const identityTokens = [];
 const server = http.createServer(async (request, response) => {
   requests.push(request.url);
   response.setHeader('Content-Type', 'application/json');
-  if (mode === 'rate_limit') { response.statusCode = 429; response.setHeader('Retry-After','600'); response.end('{}'); return; }
-  if (mode === 'outage') { response.statusCode = 503; response.end('{}'); return; }
-  if (request.url.endsWith('/user/prelogin')) {
-    let body = ''; for await (const chunk of request) body += chunk;
-    assert.equal(JSON.parse(body).password, password, 'Passwords must retain meaningful spaces.');
-    if (mode === 'login_server_error') { response.statusCode = 500; response.end(JSON.stringify({ msg: password })); return; }
-    response.end(JSON.stringify(mode === 'invalid_login' ? { code: 401, msg: password } : { code: 200, data: { token: 'fresh-test-token' } })); return;
+  const send = (body, status = 200) => {
+    response.statusCode = status;
+    response.end(JSON.stringify(body));
+  };
+  if (mode === 'rate_limit' || (mode === 'login_rate_limit' && request.url === accountRoutes.list)) {
+    response.setHeader('Retry-After', '600');
+    return send({}, 429);
   }
-  if (request.url.endsWith('/user/info')) {
-    const valid = !['invalid_login','login_server_error'].includes(mode) && request.headers.authorization === 'fresh-test-token';
-    response.end(JSON.stringify(valid ? { code: 200, data: { id: 'test-contact' } } : { code: 401 })); return;
+  if (mode === 'outage') return send({}, 503);
+  if (mode === 'not_found') return send({}, 404);
+  if (request.url === accountRoutes.info) {
+    assert.equal(request.method, 'GET');
+    identityTokens.push(request.headers.authorization);
+    if (request.headers.authorization !== freshToken) return send({ code: 3000108 });
+    if (mode === 'rejected_renewal') return send({ code: 401 }, 401);
+    return send({ code: 200, data: mode === 'missing_id' ? {} : { id: 'test-contact' } });
   }
-  response.statusCode = 404; response.end('{}');
+  assert.equal(request.method, 'POST');
+  let text = '';
+  for await (const chunk of request) text += chunk;
+  const body = JSON.parse(text);
+  assert.equal(request.headers.authorization, undefined, 'A rejected token must not be forwarded to the login endpoints.');
+  if (request.url === accountRoutes.prelogin) {
+    assert.deepEqual(body, { email, password }, 'Passwords must retain meaningful spaces.');
+    if (mode === 'login_server_error') return send({ msg: password }, 500);
+    if (mode === 'invalid_login') return send({ code: 401, msg: password });
+    if (mode !== 'missing_ticket') response.setHeader('X-Portal-Prelogin-Ticket', ticket);
+    return send({ code: 200, data: { total: mode === 'ambiguous_prelogin' ? 2 : 1 } });
+  }
+  assert.equal(request.headers['x-portal-prelogin-ticket'], ticket);
+  if (request.url === accountRoutes.list) {
+    assert.deepEqual(body, { companyName: '', pageNum: 1, pageSize: 1, email });
+    const rows = [{ data: { uuid } }];
+    if (mode === 'ambiguous_accounts') rows.push({ data: { uuid: 'another-account' } });
+    return send({ code: 200, data: { rows, total: rows.length } });
+  }
+  assert.equal(request.url, accountRoutes.session);
+  assert.deepEqual(body, { uuid, email });
+  return send({ code: 200, data: { token: freshToken } });
 });
 async function run({ credentials = false, authOnly = true } = {}) {
   const env = { ...process.env, DATABASE_URL: url.toString(), RENOGY_BASE_URL: `http://127.0.0.1:${server.address().port}/api/sc/portal`,
-    RENOGY_TOKEN_CACHE_FILE: tokenFile, RENOGY_BEARER_TOKEN: 'expired-test-token', RENOGY_EMAIL: credentials ? 'test@example.test' : '', RENOGY_PASSWORD: credentials ? password : '' };
+    RENOGY_TOKEN_CACHE_FILE: tokenFile, RENOGY_BEARER_TOKEN: expiredToken, RENOGY_EMAIL: credentials ? email : '', RENOGY_PASSWORD: credentials ? password : '' };
   const child = spawn(process.execPath, ['scripts/sync-renogy-products.mjs', ...(authOnly ? ['--check-auth'] : [])], { env, stdio: ['ignore','pipe','pipe'] });
   let output = ''; child.stdout.on('data', data => { output += data; }); child.stderr.on('data', data => { output += data; });
   const code = await new Promise((resolve, reject) => { child.once('error', reject); child.once('exit', resolve); });
-  assert.ok(!output.includes(password) && !output.includes('fresh-test-token') && !output.includes('expired-test-token'), 'Credentials must not appear in logs.');
+  for (const secret of [password, ticket, freshToken, expiredToken, expiredCachedToken]) {
+    assert.ok(!output.includes(secret), 'Credentials must not appear in logs.');
+  }
   return { code, output };
+}
+async function failedCheck(expectedRequests) {
+  const before = requests.length;
+  const result = await run({ credentials: true });
+  assert.equal(result.code, 1, result.output);
+  assert.deepEqual(requests.slice(before), expectedRequests);
 }
 async function incident() { return (await pool.query("SELECT * FROM supplier_auth_incidents WHERE source_id='renogy'")).rows[0]; }
 async function due() { await pool.query("UPDATE supplier_auth_emails SET next_attempt_at=NOW() WHERE state IN ('pending','accepted')"); }
@@ -66,6 +114,7 @@ try {
   const failed = await run({ authOnly: false });
   assert.equal(failed.code, 1, failed.output);
   assert.match(failed.output, /Renogy authentication failed/);
+  assert.deepEqual(requests, [accountRoutes.info], 'A rejected session without credentials must stop before export.');
   const first = await incident();
   await Promise.all([recordRenogyAuthFailure(pool), recordRenogyAuthFailure(pool)]);
   assert.equal((await incident()).incident_id, first.incident_id);
@@ -79,33 +128,53 @@ try {
   await due(); assert.equal((await worker()).calls, 2);
   assert.equal((await supplierAuthAlerts(pool))[0].email_accepted, 2);
   assert.equal((await worker()).calls, 0);
+  const expiredCache = JSON.stringify({ token: expiredCachedToken });
+  await fs.writeFile(tokenFile, expiredCache, { mode: 0o600 });
   const before = requests.length;
   const recovered = await run({ credentials: true });
   assert.equal(recovered.code, 0, recovered.output);
-  assert.equal(requests.length - before, 3, 'Expired token uses one renewal and one retried identity request.');
+  assert.deepEqual(requests.slice(before), renewalRequests, 'A rejected cached token uses one renewal and verifies the new session.');
+  assert.deepEqual(identityTokens, [expiredToken, expiredCachedToken, freshToken]);
   assert.ok((await incident()).resolved_at);
   assert.equal((await supplierAuthAlerts(pool)).length, 0);
   assert.equal((await fs.stat(tokenFile)).mode & 0o777, 0o600);
+  assert.equal(JSON.parse(await fs.readFile(tokenFile, 'utf8')).token, freshToken);
   const renewed = requests.length;
   assert.equal((await run()).code, 0);
-  assert.equal(requests.length - renewed, 1, 'Fresh cached token wins over the expired environment token.');
-  mode = 'outage'; assert.equal((await run({ credentials: true })).code, 1);
+  assert.deepEqual(requests.slice(renewed), [accountRoutes.info], 'Fresh cached token wins over the expired environment token.');
+  mode = 'outage'; await failedCheck([accountRoutes.info]);
   assert.equal((await supplierAuthAlerts(pool)).length, 0, 'An HTTP outage is not reported as an auth rejection.');
+  mode = 'not_found'; await failedCheck([accountRoutes.info]);
+  assert.equal((await supplierAuthAlerts(pool)).length, 0, 'A missing endpoint is not reported as an auth rejection.');
   mode = 'rate_limit';
-  assert.equal((await run({ credentials: true })).code, 1);
+  await failedCheck([accountRoutes.info]);
   const rateRequests = requests.length;
   assert.equal((await run({ credentials: true })).code, 75);
   assert.equal(requests.length, rateRequests, 'Renogy Retry-After survives job restarts and skips locally.');
   assert.equal((await supplierAuthAlerts(pool)).length, 0);
   await pool.query('UPDATE renogy_retry_state SET next_allowed_at=NULL');
+  await fs.writeFile(tokenFile, expiredCache, { mode: 0o600 });
   mode = 'invalid_login';
-  const loginStart = requests.length;
-  assert.equal((await run({ credentials: true })).code, 1);
-  assert.equal(requests.slice(loginStart).filter(p => p.endsWith('/user/prelogin')).length, 1);
+  await failedCheck(renewalRequests.slice(0, 2));
   assert.notEqual((await incident()).incident_id, first.incident_id);
   assert.equal((await supplierAuthAlerts(pool)).length, 1);
-  mode = 'login_server_error';
-  assert.equal((await run({ credentials: true })).code, 1, 'Login server errors must not echo submitted credentials.');
+  for (const [failureMode, requestCount] of [
+    ['login_server_error', 2],
+    ['missing_ticket', 2],
+    ['ambiguous_prelogin', 2],
+    ['ambiguous_accounts', 3],
+    ['missing_id', 5],
+    ['rejected_renewal', 5],
+    ['login_rate_limit', 3],
+  ]) {
+    mode = failureMode;
+    await failedCheck(renewalRequests.slice(0, requestCount));
+    assert.equal(await fs.readFile(tokenFile, 'utf8'), expiredCache, `${mode} must preserve the cached token.`);
+    assert.equal((await incident()).resolved_at, null, `${mode} must not clear an unresolved incident.`);
+  }
+  const requestsAfterLimit = requests.length;
+  assert.equal((await run({ credentials: true })).code, 75);
+  assert.equal(requests.length, requestsAfterLimit, 'A cooldown during renewal must skip further requests.');
   const limited = await worker(async () => Response.json({ name: 'rate_limit_exceeded' }, { status: 429, headers: { 'Retry-After': '120' } }));
   assert.equal(limited.calls, 1);
   assert.ok(new Date((await pool.query('SELECT next_allowed_at FROM portal_notification_state')).rows[0].next_allowed_at).getTime() > Date.now() + 110_000);

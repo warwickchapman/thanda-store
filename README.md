@@ -148,20 +148,10 @@ quantities remain unknown. Reading a local CSV cannot create a fresh supplier
 observation. This was verified against the partner portal's product-detail
 rendering and live G2 response on 22 October 2026.
 
-Stock-field fix API budget: **0 additional calls per run or day**, and no page-load
-or customer-triggered calls. The existing export sync uses `4 + 2N` reads for
-identity, export creation/signing/download, SKU search and detail (`206` for the
-current 101 SKUs), plus unchanged image-URL signing requests. At 288 five-minute
-runs, that baseline is 59,328 reads/day plus image signing; the fix does not
-increase it. Renogy's numeric provider allowance has not been verified; retain
-the existing request timeouts, single authentication renewal, serialized jobs,
-and persistent `429`/`Retry-After` stop deadline. No new retry, backfill, schedule,
-endpoint or Xero reserve use is introduced. Release verification refreshes the
-catalogue through the existing scheduled job, rather than adding a new polling
-path. Regression checks: `node --test test/renogy-stock.test.mjs` and the guarded
+The [Renogy sync](#renogy-sync) section covers authentication, request counts
+and recovery. Check stock handling with `node --test test/renogy-stock.test.mjs` and the guarded
 `test/renogy-stock-sync.integration.mjs` against a disposable local database.
 
-Renogy production authentication uses the cached bearer token in `RENOGY_TOKEN_CACHE_FILE`, protected with file mode `0600`. The five-minute Renogy sync acts as the keepalive. Do not configure or store a Renogy username or password on the VPS: portal login requires an email OTP and must remain an intentional operator action. If Renogy rejects the cached token, the sync stops with a clear authentication error until an operator completes the portal login and securely replaces the cached token.
 `VICTRON_EORDER_API_KEY` is required for Victron sync. The Victron API documentation recommends sending the key directly in the `Authorization` header; do not store it in source control.
 `VICTRON_THANDA_DISCOUNT_FACTOR` defaults to `0.525`, meaning the Victron E-Order account price is Thanda's price after a 47.5% distributor discount from retail.
 `XERO_CLIENT_ID` and `XERO_CLIENT_SECRET` are OAuth app credentials from Xero. `XERO_CONNECT_SECRET` protects the one-off `/api/xero/connect` URL because API routes are not behind the storefront Basic Auth middleware. `XERO_WEBHOOK_KEY` is distinct from OAuth credentials and must be configured in the PM2 environment that serves Next.js, not only in the systemd worker environment.
@@ -733,12 +723,21 @@ systemd-run --wait --pipe --collect --quiet \
   /usr/bin/node scripts/sync-renogy-products.mjs --check-auth
 ```
 
-Each job prefers its atomically saved `0600` token cache over the initial
-environment token. A rejected token triggers at most one partner-login attempt
-and one request retry per run. Successful identity verification resolves the
-auth incident; it does not manufacture a stock observation or claim a catalogue
-sync succeeded. A failure while processing products stops further SKU work.
-Timeouts and provider outages remain separate from confirmed auth rejection.
+Each job checks the protected `RENOGY_TOKEN_CACHE_FILE` first, falling back to
+the initial environment token. It verifies the session with
+`GET /api/sc/portal/account/info` and uses the returned `data.id` as the
+contact ID for the export. HTTP 401/403 or portal codes 401, 403 and 3000108
+trigger at most one password sign-in per run. A missing session can also start
+that sign-in. A 404 indicates a route problem and leaves the cached session intact.
+
+The Partner Portal returns a short-lived ticket for the password sign-in.
+The worker uses it to look up the single account and request a session, then
+verifies the contact ID before atomically replacing the `0600` token cache.
+If the portal requires interactive verification or account selection, the
+operator must complete that step in Renogy. The worker never guesses an
+account or submits email verification codes. A failed renewal stops the run.
+Successful account verification clears the login incident. Check **Admin > Data
+health** after the next scheduled run for the import outcome and stock timestamps.
 Renogy HTTP/body `429` responses stop the job and persist `Retry-After` plus
 returned rate-limit headers in `renogy_retry_state`. Scheduled jobs and auth-only
 checks skip locally until that deadline; they never bypass a supplier cooldown.
@@ -771,14 +770,16 @@ environment. Incidents and the durable outbox live in PostgreSQL
 `supplier_auth_incidents` and `supplier_auth_emails`. A recovered incident cancels
 outstanding messages; a later auth failure opens a fresh incident.
 
-API budget review: banners/status checks make **zero provider calls**. Scheduled
-Renogy runs retain the five-minute schedule (288/day), with one cached identity
-check per healthy run instead of two; recovery uses at most three auth requests
-(failed identity, login, retried identity), or 864 auth requests/day in the
-worst case of every scheduled run needing renewal. Only one login attempt/run
-is allowed. Existing export, image and per-SKU calls are unchanged; Renogy does
-not publish a verified API allowance here, so no higher traffic is assumed safe.
-No backfill, polling of Renogy, Xero requests or Xero reserve impact is added.
+Each healthy five-minute run uses `4 + 2N` requests plus image signing for
+`N` warehouse SKUs. These cover the account check, export, file signing,
+download, search and detail. For 105 SKUs that is 214 requests per run or
+61,632 per day before image signing. A cold login uses three sign-in requests
+and an account check. Replacing a rejected session adds four requests to a
+normal run, plus one retry if rejection occurred during product processing.
+That bounds additional requests at five per run or 1,440 per day at 288 runs.
+Renogy's numeric allowance is unverified. The job retains its request timeouts,
+single-run lock and persistent cooldown. Store browsing, admin status checks
+and banners add zero supplier calls. The sync makes zero Xero calls.
 
 Resend sends one message/admin/incident, with at most five send attempts inside
 23 hours and three delivery checks (at most eight requests/admin/incident),
@@ -810,10 +811,14 @@ The sync is intentionally warehouse-driven:
 1. Request Renogy's all-products export with `POST /api/pp/report/item/export`.
 2. Download the signed CSV from the object-storage URL returned by `common/file/preSignedUrl`.
 3. Use the export as the master SKU and available-stock list.
-4. For each SKU, call Renogy `item/listPage` with `itemViewType: []` and `productSearch: <SKU>`.
+4. Search `item/listPage` for each SKU across all categories with `ppItemCategory: []`, `discountId: null` and `productSearch: <SKU>`.
 5. Use the returned Renogy wrapper `id` as the internal supplier item ID.
 6. Fetch `item/{id}` for current price, name, category, and image metadata.
-7. Upsert into PostgreSQL keyed by `sku`.
+7. Update the existing Store records for the article. Where two saved spellings
+   differ only in case and share the same Renogy item ID, both receive the same
+   stock observation and pricing in one transaction. This preserves each
+   record's existing Store ID, local stock and visibility. A new article gets
+   one row using the normalised export code.
 
 This is more reliable than scanning hand-picked category batches. Direct testing found that all 95 warehouse SKUs resolve through SKU search, while the old category scan only found 22 products.
 The export itself contains SKU, description, available stock, in-transit quantity, and expected delivery date; it does not contain prices or image URLs.
@@ -965,7 +970,7 @@ Do not commit generated thumbnails, token files, credentials, `node_modules`, or
 
 ### Authentication
 
-The sync job authenticates directly against Renogy's portal API using the cached bearer token. On startup it validates the token with `GET /api/sc/portal/user/info`. The five-minute schedule keeps the session active. Renogy's current JWT-shaped token has no exposed `exp` claim, so it must be treated as a renewable session rather than a guaranteed permanent credential. A `401` is a manual intervention signal: complete the normal Renogy username/password/email-OTP login, then securely replace `RENOGY_TOKEN_CACHE_FILE`. The job must not automate or bypass the email OTP flow.
+For the scheduled Renogy worker, see [automatic login and authentication alerts](#automatic-login-and-authentication-alerts).
 
 The older browser-token helper scripts are for debugging only. Do not use browser token sniffing as the production refresh mechanism.
 

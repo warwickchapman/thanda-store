@@ -4,6 +4,9 @@ All notable production-facing changes are recorded here. This project does not y
 
 ## Unreleased
 
+- Updated the Renogy warehouse refresh to use the Partner Portal’s current account check, sign-in process and product search. This fixes the 404 that stopped stock and pricing updates before the export. The Store verifies the replacement session before saving it and stops for operator help if Renogy requires an account choice.
+- Older Renogy listings with mixed-case product codes now receive the same stock and price updates as their uppercase equivalents when both refer to the same supplier item.
+
 - Store deployments that reinstall dependencies now skip backup folders during type checking. This prevents a saved copy of an old dependency from blocking a release.
 - The Store now fits phone screens across the catalogue, sign-in, enquiries, accounts, quote copying, API access and administration. Product names, long customer addresses and references wrap. Larger form controls reduce unwanted zoom when typing on iPhones.
 - User managers can tap **View as customer** from the Store, search immediately, and start from Users, Companies or a buyer’s details. A pinned banner identifies both accounts and keeps **Return to admin** available through quote confirmation. The cart identifies the customer before submission. Password and setup email actions now ask for confirmation.

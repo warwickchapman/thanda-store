@@ -62,7 +62,7 @@ const server = http.createServer(async (request, response) => {
       return;
     }
     assert.equal(request.headers.authorization, token, 'Only the synthetic cached token should be sent.');
-    if (endpoint.pathname === `${prefix}/user/info`) {
+    if (endpoint.pathname === `${prefix}/account/info`) {
       assert.equal(request.method, 'GET'); send({ id: 'synthetic-stock-contact' }); return;
     }
     if (endpoint.pathname === '/prod-api/api/pp/report/item/export') {
@@ -75,7 +75,10 @@ const server = http.createServer(async (request, response) => {
     }
     if (endpoint.pathname === `${prefix}/item/listPage`) {
       assert.equal(request.method, 'POST');
-      const fixture = bySku.get(body.productSearch);
+      assert.deepEqual(body.ppItemCategory, []);
+      assert.equal(body.isDiscount, false);
+      assert.equal(body.discountId, null);
+      const fixture = bySku.get(body.productSearch.toUpperCase());
       assert.ok(fixture, 'The job must search only products from the selected source.');
       if (fixture.sku === missingSearchSku) { send({ rows: [] }); return; }
       send({ rows: [{ id: fixture.id, data: { id: fixture.sku, inventory: 9999, amount: 100, item_view_type: 'Battery' } }] }); return;
@@ -144,10 +147,14 @@ try {
   // Correct existing cached rows, retaining their identities rather than
   // creating duplicates while the actual sync replaces the wrong quantities.
   for (const [index, fixture] of fixtures.slice(0, 2).entries()) {
-    await pool.query(`INSERT INTO products(supplier,sku,name,stock_on_hand,details)
-      VALUES('renogy',$1,$2,$3,$4)`, [fixture.sku, `Previously cached ${fixture.id}`, index === 0 ? 0 : 99,
-    JSON.stringify({ supplierObservedAt: previousObservedAt, supplierStockStatus: 'known' })]);
+    await pool.query(`INSERT INTO products(supplier,sku,name,stock_on_hand,details,supplier_item_id)
+      VALUES('renogy',$1,$2,$3,$4,$5)`, [fixture.sku, `Previously cached ${fixture.id}`, index === 0 ? 0 : 99,
+    JSON.stringify({ supplierObservedAt: previousObservedAt, supplierStockStatus: 'known' }), fixture.id]);
   }
+  const mixedCaseSku = 'RNG-STOCK-Positive';
+  await pool.query(`INSERT INTO products(supplier,sku,supplier_item_id,name,stock_on_hand,details)
+    VALUES('renogy',$1,$2,'Original spelling',8,$3)`, [mixedCaseSku, fixtures[0].id,
+    JSON.stringify({ supplierObservedAt: previousObservedAt, hidden: true, localStockOnHand: 5 })]);
   const removedDetails = { supplierObservedAt: previousObservedAt, supplierStockStatus: 'known',
     localStockOnHand: 2, xeroStockStatus: 'tracked', xeroStockSyncedAt: previousObservedAt,
     hidden: true, description: 'Keep editorial content', imageSource: 'manual' };
@@ -156,7 +163,7 @@ try {
   const removedBefore = (await products()).find(product => product.sku === 'RNG-REMOVED');
   const originalIds = new Map((await products()).map(product => [product.sku, product.id]));
   await fs.writeFile(tokenFile, JSON.stringify({ token }), { mode: 0o600 });
-  await fs.writeFile(csvFile, 'SKU,Description,Stock\nRNG-STOCK-FALLBACK,Locally saved fixture battery,11\n');
+  await fs.writeFile(csvFile, 'SKU,Description,Stock\nRNG-STOCK-Fallback,Locally saved fixture battery,11\n');
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 
   const started = Date.now();
@@ -166,14 +173,21 @@ try {
   assert.deepEqual(result.failed, []); assert.deepEqual(result.notFound, []);
   assert.equal(calls.length, 10, 'Exactly four shared export/identity requests plus search/detail per SKU; no extra API probes.');
   assert.deepEqual(calls.slice(0, 4).map(call => call.path), [
-    `${prefix}/user/info`, '/prod-api/api/pp/report/item/export', `${prefix}/common/file/preSignedUrl`, '/download/stock.csv',
+    `${prefix}/account/info`, '/prod-api/api/pp/report/item/export', `${prefix}/common/file/preSignedUrl`, '/download/stock.csv',
   ]);
   assert.equal(calls.filter(call => call.path.endsWith('/item/listPage')).length, 3);
   assert.equal(calls.filter(call => call.path.startsWith(`${prefix}/item/`) && call.method === 'GET').length, 3);
-  assert.ok(!calls.some(call => call.path.includes('prelogin')), 'A valid cached identity does not need another login.');
+  assert.deepEqual(calls.filter(call => call.path.startsWith(`${prefix}/account/`)).map(call => call.path),
+    [`${prefix}/account/info`], 'A valid cached identity does not need another login.');
   let rows = await products();
-  assert.equal(rows.length, 4);
+  assert.equal(rows.length, 5);
   const positive = rows.find(product => product.sku === fixtures[0].sku);
+  const mixedCase = rows.find(product => product.sku === mixedCaseSku);
+  assert.equal(mixedCase.id, originalIds.get(mixedCaseSku));
+  assert.equal(mixedCase.stock_on_hand, 28);
+  assert.equal(mixedCase.details.supplierObservedAt, positive.details.supplierObservedAt);
+  assert.equal(mixedCase.details.hidden, true);
+  assert.equal(mixedCase.details.localStockOnHand, 5);
   const zero = rows.find(product => product.sku === fixtures[1].sku);
   const fallback = rows.find(product => product.sku === fixtures[2].sku);
   const removed = rows.find(product => product.sku === 'RNG-REMOVED');
@@ -271,6 +285,23 @@ try {
     'Local CSV does not establish new supplier membership.');
   assert.equal(supplierStockObservation(localFallback).quantity, null);
   assert.deepEqual(rows.filter(product => product.sku !== fixtures[2].sku), exportRows.filter(product => product.sku !== fixtures[2].sku));
+
+  // A lone original spelling should not generate an uppercase duplicate.
+  const originalCode = 'RNG-STOCK-Zero';
+  await pool.query('UPDATE products SET sku=$1 WHERE id=$2', [originalCode, zero.id]);
+  await run('export');
+  rows = await products();
+  assert.equal(rows.find(row => row.id === zero.id).sku, originalCode);
+  assert.ok(!rows.some(row => row.sku === fixtures[1].sku));
+  assert.equal(rows.find(row => row.id === zero.id).stock_on_hand, 0);
+
+  await pool.query("UPDATE products SET supplier_item_id='different' WHERE id=$1", [positive.id]);
+  const conflict = JSON.parse(await run('export', 1));
+  assert.deepEqual(conflict.failed.map(row => row.sku), [positive.sku]);
+  const afterConflict = await products();
+  for (const { id, details } of rows.filter(row => [mixedCase.id, positive.id].includes(row.id))) {
+    assert.equal(afterConflict.find(row => row.id === id).details.supplierObservedAt, details.supplierObservedAt);
+  }
   console.log('PASS: real Renogy sync preserves stock provenance, records complete export membership, retains invalid-export evidence and absent-product stock/content, handles returning articles and partial detail failures, and stays within 4+2N export requests. No live provider calls.');
 } finally {
   await new Promise(resolve => server.close(() => resolve()));

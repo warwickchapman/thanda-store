@@ -29,7 +29,7 @@ const REQUEST_TIMEOUT_MS = Number(process.env.RENOGY_REQUEST_TIMEOUT_MS || 12000
 
 let authToken = readCachedToken() || normalizeToken(INITIAL_TOKEN);
 let loginAttempted = false;
-let currentUserDetails = null;
+let contactId;
 let syncStarted = false;
 
 const pool = createPool();
@@ -73,7 +73,7 @@ function readWarehouseRows() {
 }
 
 function normalizeToken(token) {
-  return token?.replace(/^Bearer\s+/i, '').trim() || '';
+  return typeof token === 'string' ? token.replace(/^Bearer\s+/i, '').trim() : '';
 }
 
 function readCachedToken() {
@@ -95,12 +95,9 @@ function writeCachedToken(token) {
   fs.renameSync(temporary, TOKEN_CACHE_FILE);
 }
 
-function renogyHeaders(referer = 'https://partner.renogy.com/product') {
-  if (!authToken) {
-    throw new Error('No Renogy auth token is available');
-  }
+function renogyHeaders(referer = 'https://partner.renogy.com/product', token = authToken) {
   return {
-    Authorization: authToken,
+    Authorization: token,
     'Content-Type': 'application/json',
     Accept: 'application/json, text/plain, */*',
     Referer: referer,
@@ -109,69 +106,84 @@ function renogyHeaders(referer = 'https://partner.renogy.com/product') {
 }
 
 function isAuthFailure(body, status) {
-  return [401, 403].includes(status) || [401, 403].includes(Number(body?.code));
+  return [401, 403].includes(status) || [401, 403, 3000108].includes(Number(body?.code));
 }
 
-async function loginRenogy() {
-  if (loginAttempted || !RENOGY_EMAIL || !RENOGY_PASSWORD) throw new RenogyAuthError();
-  loginAttempted = true;
-  const json = await fetchJson(`${BASE_URL}/user/prelogin`, {
+// Renogy's password form issues a short-lived ticket, then exchanges the
+// selected account for a session. Never guess between multiple accounts.
+async function loginStep(path, payload, ticket) {
+  const result = await requestJson(`${BASE_URL}/account/${path}`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       Accept: 'application/json, text/plain, */*',
       Referer: 'https://partner.renogy.com/login',
       'User-Agent': 'ThandaStoreSync/1.0',
+      ...(ticket ? { 'X-Portal-Prelogin-Ticket': ticket } : {}),
     },
-    body: JSON.stringify({
-      email: RENOGY_EMAIL.trim(),
-      password: RENOGY_PASSWORD,
-    }),
-  }, { retryAuth: false, loginRequest: true });
-
-  if (json.code !== 200 || !json.data?.token) {
-    throw new RenogyAuthError();
-  }
-  authToken = normalizeToken(json.data.token);
-  writeCachedToken(authToken);
-  return authToken;
+    body: JSON.stringify(payload),
+  });
+  if (Number(result.body.code) >= 500 && Number(result.body.code) < 600) throw new Error('Renogy login service unavailable.');
+  if (result.body.code !== 200) throw new RenogyAuthError();
+  return result;
 }
 
-async function fetchJson(url, options, behavior = {}) {
+async function loginRenogy() {
+  const email = RENOGY_EMAIL?.trim();
+  if (loginAttempted || !email || !RENOGY_PASSWORD) throw new RenogyAuthError();
+  loginAttempted = true;
+  const login = await loginStep('h7q3v9x2d5k8n4p', { email, password: RENOGY_PASSWORD });
+  const ticket = login.headers.get('X-Portal-Prelogin-Ticket')?.trim();
+  if (!ticket || login.body.data?.total !== 1) throw new RenogyAuthError();
+
+  const accounts = await loginStep('c8n4p6w1y7r3f9z', { companyName: '', pageNum: 1, pageSize: 1, email }, ticket);
+  const { rows, total } = accounts.body.data ?? {};
+  if (total != null && total !== 1) throw new RenogyAuthError();
+  const uuid = rows?.[0]?.data?.uuid;
+  if (!Array.isArray(rows) || rows.length !== 1 || typeof uuid !== 'string' || !uuid.trim()) throw new RenogyAuthError();
+
+  const session = await loginStep('b5t9j3l8s2v6q4x', { uuid: uuid.trim(), email }, ticket);
+  const token = normalizeToken(session.body.data?.token);
+  if (!token) throw new RenogyAuthError();
+  const verifiedId = await fetchContactId(token);
+  if (contactId && contactId !== verifiedId) throw new RenogyAuthError();
+  writeCachedToken(token);
+  authToken = token;
+  contactId = verifiedId;
+}
+
+async function requestJson(url, options) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
-    const response = await fetch(url, { ...options, signal: controller.signal });
-    const text = await response.text();
-    let body;
-    try {
-      body = text ? JSON.parse(text) : null;
-    } catch {
-      body = { raw: text };
-    }
+    const response = await fetch(url, { ...options, redirect: 'error', signal: controller.signal });
+    const body = await response.json().catch(error => {
+      if (error instanceof SyntaxError) return null;
+      throw error;
+    });
     if (response.status === 429 || Number(body?.code) === 429) {
       await recordRenogyRateLimit(pool, response.headers);
       throw new RenogyRateLimitError();
     }
-    if (isAuthFailure(body, response.status)) {
-      if (behavior.retryAuth === false) throw new RenogyAuthError();
-      await loginRenogy();
-      return fetchJson(url, {
-        ...options,
-        headers: {
-          ...options.headers,
-          Authorization: authToken,
-        },
-      }, { retryAuth: false });
-    }
+    if (isAuthFailure(body, response.status)) throw new RenogyAuthError();
     if (!response.ok) {
-      if (behavior.loginRequest) throw new Error(`Renogy login request failed (HTTP ${response.status}).`);
-      const message = body?.msg || body?.message || text.slice(0, 200);
-      throw new Error(`HTTP ${response.status}: ${message}`);
+      throw new Error(`Renogy ${new URL(url).pathname} failed (HTTP ${response.status}).`);
     }
-    return body;
+    if (!body) throw new Error(`Invalid JSON from Renogy ${new URL(url).pathname}.`);
+    return { body, headers: response.headers };
   } finally {
     clearTimeout(timeout);
+  }
+}
+
+async function fetchJson(url, options) {
+  try {
+    return (await requestJson(url, options)).body;
+  } catch (error) {
+    if (!(error instanceof RenogyAuthError)) throw error;
+    await loginRenogy();
+    const headers = { ...options.headers, Authorization: authToken };
+    return (await requestJson(url, { ...options, headers })).body;
   }
 }
 
@@ -186,7 +198,7 @@ async function fetchText(url, options) {
     }
     const text = await response.text();
     if (!response.ok) {
-      throw new Error(`HTTP ${response.status}: ${text.slice(0, 200)}`);
+      throw new Error(`Renogy inventory download failed (HTTP ${response.status}).`);
     }
     return text;
   } finally {
@@ -194,29 +206,24 @@ async function fetchText(url, options) {
   }
 }
 
-async function fetchCurrentUser() {
-  if (currentUserDetails) return currentUserDetails;
-  const json = await fetchJson(`${BASE_URL}/user/info`, {
+async function fetchContactId(token) {
+  const { body } = await requestJson(`${BASE_URL}/account/info`, {
     method: 'GET',
-    headers: renogyHeaders(),
+    headers: renogyHeaders('https://partner.renogy.com/product', token),
   });
-  if (json.code !== 200) {
-    throw new Error(`Renogy user info returned code ${json.code}: ${json.msg || 'unknown error'}`);
+  const id = body?.data?.id;
+  const validId = typeof id === 'string' ? id.trim().length > 0 : Number.isSafeInteger(id) && id > 0;
+  if (body.code !== 200 || !validId) {
+    throw new Error('Renogy account info did not include a valid contact id.');
   }
-  currentUserDetails = json.data;
-  return currentUserDetails;
+  return id;
 }
 
 async function fetchProductExportRows() {
-  const user = await fetchCurrentUser();
-  if (!user?.id) {
-    throw new Error('Renogy user info did not include a contact id');
-  }
-
   const exportJson = await fetchJson(`${API_ROOT}/api/pp/report/item/export`, {
     method: 'POST',
     headers: renogyHeaders(),
-    body: JSON.stringify({ contactId: user.id }),
+    body: JSON.stringify({ contactId }),
   });
   if (exportJson.code !== 200) {
     throw new Error(`Renogy export returned code ${exportJson.code}: ${exportJson.msg || 'unknown error'}`);
@@ -251,17 +258,24 @@ async function loadProductRows() {
 }
 
 async function ensureAuthenticated() {
-  if (!authToken) await loginRenogy();
-  await fetchCurrentUser();
+  if (authToken) {
+    try {
+      contactId = await fetchContactId(authToken);
+      return;
+    } catch (error) {
+      if (!(error instanceof RenogyAuthError)) throw error;
+    }
+  }
+  await loginRenogy();
 }
 
 async function findRenogyItemBySku(sku) {
   const body = {
-    itemViewType: [],
+    ppItemCategory: [],
     pageNum: 1,
     pageSize: 10,
     isDiscount: false,
-    discountId: 77,
+    discountId: null,
     productSearch: sku,
     isMarketingSupport: false,
   };
@@ -386,6 +400,29 @@ async function buildProduct(row, wrapper, detail, observedAt) {
   };
 }
 
+// Early imports kept Renogy's mixed-case codes. Update each existing spelling
+// for the same supplier article without creating another row or changing IDs.
+async function saveRenogyProduct(client, product, savedCodes) {
+  const code = product.sku.trim().toUpperCase();
+  const matches = savedCodes.filter(row => row.sku.trim().toUpperCase() === code);
+  const hasVariants = matches.length > 1 || (matches.length === 1 && matches[0].sku !== product.sku);
+  if (hasVariants && matches.some(row => row.supplier_item_id !== String(product.supplier_item_id))) {
+    throw new Error('Renogy SKU spellings have conflicting supplier item IDs. Review the saved records.');
+  }
+  if (matches.length < 2) {
+    await upsertProduct(client, { ...product, sku: matches[0]?.sku ?? product.sku });
+    return;
+  }
+  await client.query('BEGIN');
+  try {
+    for (const { sku } of matches) await upsertProduct(client, { ...product, sku });
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  }
+}
+
 async function main() {
   const authOnly = process.argv.includes('--check-auth');
   await ensureSupplierAuthSchema(pool);
@@ -396,7 +433,6 @@ async function main() {
     return;
   }
   if (!authOnly) { await startDataSync(pool, 'renogy'); syncStarted = true; }
-  if (!authToken && (!RENOGY_EMAIL || !RENOGY_PASSWORD)) throw new RenogyAuthError();
   await ensureAuthenticated();
   await resolveRenogyAuthFailure(pool);
   if (authOnly) { console.log('Renogy authentication verified. No catalogue or stock was changed.'); return; }
@@ -413,6 +449,7 @@ async function main() {
 
   try {
     await ensureProductSchema(client);
+    const { rows: savedCodes } = await client.query("SELECT sku, supplier_item_id FROM products WHERE supplier='renogy'");
     if (PRODUCT_SOURCE === 'export') {
       stats.catalogue = await recordRenogyCatalogueMembership(client, rows, rows[0].stockObservedAt);
     }
@@ -426,7 +463,7 @@ async function main() {
         }
         const detail = await fetchRenogyDetail(wrapper.id);
         const product = await buildProduct(row, wrapper, detail, new Date().toISOString());
-        await upsertProduct(client, product);
+        await saveRenogyProduct(client, product, savedCodes);
         stats.synced += 1;
         if (!product.image_url) stats.missingImages.push(sku);
       } catch (error) {
