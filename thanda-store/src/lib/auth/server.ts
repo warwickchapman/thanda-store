@@ -3,7 +3,7 @@ import bcrypt from 'bcryptjs';
 import crypto from 'node:crypto';
 import pool from '@/lib/db';
 import { ensureAuthSchema } from './schema';
-import { finishAccountSetup, finishLogin, issueAccountSetupToken, issueLoginOtp } from './login.mjs';
+import { finishAccountSetup, issueAccountSetupToken } from './login.mjs';
 
 export const SESSION_COOKIE = 'thanda_session';
 
@@ -38,7 +38,7 @@ export async function findLoginUser(email: string) {
   await ensureAuthSchema();
   const result = await pool.query(
     `
-      SELECT u.*, o.name AS organisation_name, o.xero_contact_id, o.xero_contact_name
+      SELECT u.id, u.email, u.organisation_id, u.role, o.xero_contact_id
       FROM portal_users u
       JOIN organisations o ON o.id = u.organisation_id
       WHERE lower(u.email) = lower($1) AND u.is_active = true
@@ -49,11 +49,7 @@ export async function findLoginUser(email: string) {
   return result.rows[0] || null;
 }
 
-export async function verifyPassword(password: string, passwordHash: string) {
-  return bcrypt.compare(password, passwordHash);
-}
-
-export async function createAccountSetupToken(expected: LoginIdentity) {
+export async function createAccountSetupToken(expected: { userId: number; email: string; organisationId: number }) {
   await ensureAuthSchema();
   return issueAccountSetupToken(pool, expected);
 }
@@ -61,16 +57,6 @@ export async function createAccountSetupToken(expected: LoginIdentity) {
 export async function completeAccountSetup(token: string, password: string) {
   await ensureAuthSchema();
   return finishAccountSetup(pool, token, () => hashPassword(password));
-}
-
-type LoginIdentity = { userId: number; email: string; organisationId: number };
-
-export async function createLoginOtp(expected: LoginIdentity & { passwordHash: string }) {
-  return issueLoginOtp(pool, expected);
-}
-
-export async function completeLogin(expected: LoginIdentity, otp: string) {
-  return finishLogin(pool, expected, otp);
 }
 
 export async function destroySession(token: string | undefined) {

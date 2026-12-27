@@ -31,7 +31,6 @@ async function transaction(pool, work) {
 
 async function revokePersonCredentials(db, userId) {
   await db.query('DELETE FROM portal_sessions WHERE user_id=$1', [userId]);
-  await db.query('UPDATE login_otps SET consumed_at=now() WHERE user_id=$1 AND consumed_at IS NULL', [userId]);
   await db.query('UPDATE account_setup_tokens SET consumed_at=now() WHERE user_id=$1 AND consumed_at IS NULL', [userId]);
   await db.query('UPDATE portal_api_keys SET revoked_at=COALESCE(revoked_at,now()) WHERE user_id=$1', [userId]);
 }

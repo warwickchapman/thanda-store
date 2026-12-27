@@ -85,7 +85,6 @@ async function reconcileContact(client, token, contactId, stats) {
     try {
       await client.query('UPDATE portal_users SET is_active = false, archived_at = NOW(), updated_at = NOW() WHERE id = ANY($1::bigint[])', [missingIds]);
       await client.query('DELETE FROM portal_sessions WHERE user_id = ANY($1::bigint[])', [missingIds]);
-      await client.query('UPDATE login_otps SET consumed_at = NOW() WHERE user_id = ANY($1::bigint[]) AND consumed_at IS NULL', [missingIds]);
       await client.query('UPDATE account_setup_tokens SET consumed_at = NOW() WHERE user_id = ANY($1::bigint[]) AND consumed_at IS NULL', [missingIds]);
       await client.query('COMMIT');
     } catch (error) { await client.query('ROLLBACK'); throw error; }

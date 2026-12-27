@@ -22,36 +22,22 @@ function load(file, dependencies, globals = {}) {
   return exports;
 }
 
-test('only successful OTP verification can open the requested quote and arbitrary redirects stay disabled', async () => {
+test('sign-in offers Thanda Accounts and forwards only a validated quote path', async () => {
   const quote = `/accounts?quote=${quoteId}`;
-  const destination = [];
-  const params = new URLSearchParams({ next: quote });
-  let status = 401;
-  const { default: Login } = load('../src/app/login/page.tsx', {
-    '@/lib/auth/quote-login.mjs': quoteLogin,
-    'next/navigation': { useSearchParams: () => params },
-    react: { Suspense: 'fixture', useEffect() {}, useRef: () => ({}),
-      useState: initial => [initial === 'password' ? 'otp' : initial, () => {}] },
-  }, {
-    fetch: async path => {
-      assert.equal(path, '/api/auth/login/verify');
-      return Response.json({ ok: status === 200 }, { status });
-    },
-    window: { location: { replace: path => destination.push(path) } },
-  });
-  async function verify() {
-    const login = Login().props.children.type();
-    const form = login.props.children.props.children.find(child => child.type === 'form');
-    form.props.onSubmit({ preventDefault() {} });
-    await new Promise(setImmediate);
+  const { default: Login } = load('../src/app/login/page.tsx', { '@/lib/auth/quote-login.mjs': quoteLogin }, { encodeURIComponent });
+  const page = async params => renderToStaticMarkup(await Login({ searchParams: Promise.resolve(params) }));
+  const quotePage = await page({ next: quote });
+  assert.ok(quotePage.includes(`action="/api/auth/login?next=${encodeURIComponent(quote)}"`));
+  assert.match(quotePage, /Continue with Thanda Accounts/);
+  assert.match(quotePage, /method="post"/);
+  assert.doesNotMatch(quotePage, /<input/);
+  for (const next of ['//example.test', [quote, quote], '/admin/users', undefined]) {
+    assert.match(await page({ next }), /action="\/api\/auth\/login"/);
   }
-  await verify();
-  assert.deepEqual(destination, []);
-  status = 200;
-  await verify();
-  params.set('next', '//example.test');
-  await verify();
-  assert.deepEqual(destination, [quote, '/']);
+  const retry = await page({ next: quote, error: 'failed' });
+  assert.match(retry, /role="alert"/);
+  assert.ok(retry.includes(encodeURIComponent(quote)));
+  assert.match(await page({ error: 'access' }), /action="\/api\/auth\/logout"/);
 });
 
 test('only an expired session on a quote link triggers login, never a missing quote or permission error', async () => {

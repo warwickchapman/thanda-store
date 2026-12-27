@@ -3,12 +3,11 @@
 import Link from 'next/link';
 import { useStoreSession } from './store-session';
 import { Menu, X } from 'lucide-react';
-import { usePathname, useRouter } from 'next/navigation';
+import { usePathname } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 
 export function AccountMenu() {
   const pathname = usePathname();
-  const router = useRouter();
   const [open, setOpen] = useState(false);
   const { user } = useStoreSession();
   const isAdmin = user?.role === 'admin' && !user.impersonatedBy;
@@ -31,12 +30,6 @@ export function AccountMenu() {
     };
   }, [open]);
 
-  async function logout() {
-    await fetch('/api/auth/logout', { method: 'POST' });
-    router.push('/login');
-    router.refresh();
-  }
-
   const links = [
     { href: '/', label: 'Store' },
     { href: '/accounts', label: 'Accounts' },
@@ -51,7 +44,9 @@ export function AccountMenu() {
     </button>
     {open && <nav id="account-navigation" aria-label="Account navigation" className="absolute right-0 z-30 mt-2 w-[min(19rem,calc(100vw-2rem))] max-h-[70dvh] overflow-y-auto overscroll-contain rounded-lg border border-zinc-200 bg-white p-2 shadow-xl">
       {links.map(({ href, label }) => <Link key={href} href={href} aria-current={pathname === href ? 'page' : undefined} onClick={() => setOpen(false)} className={`flex min-h-11 items-center rounded-md px-3 py-2 text-sm font-medium hover:bg-zinc-100 focus-visible:bg-zinc-100 focus-visible:outline-none ${pathname === href ? 'bg-zinc-100 text-zinc-950' : 'text-zinc-700'}`}>{label}</Link>)}
-      <button type="button" onClick={() => void logout()} className="block w-full rounded-md px-3 py-2 text-left text-sm font-medium text-zinc-700 hover:bg-zinc-100 focus-visible:bg-zinc-100 focus-visible:outline-none">Logout</button>
+      <form action="/api/auth/logout" method="post">
+        <button type="submit" className="block w-full rounded-md px-3 py-2 text-left text-sm font-medium text-zinc-700 hover:bg-zinc-100 focus-visible:bg-zinc-100 focus-visible:outline-none">Logout</button>
+      </form>
     </nav>}
   </div>;
 }

@@ -284,11 +284,6 @@ export default function Home() {
     setLoadAttempt(attempt => attempt + 1);
   }
 
-  async function logout() {
-    await fetch('/api/auth/logout', { method: 'POST' });
-    window.location.href = '/login';
-  }
-
   async function addToCart(productId: number) {
     setAddingId(productId);
     setAddError(null);
@@ -440,7 +435,9 @@ export default function Home() {
               <a href="/admin/replenishment" className={navLink}><Package aria-hidden="true" size={16} /> Inventory</a>
               <Link href="/admin/users" className={navLink}><Info aria-hidden="true" size={16} /> Admin</Link>
             </>}
-            <button type="button" onClick={logout} className={navLink}><LogOut aria-hidden="true" size={16} /> Logout</button>
+            <form action="/api/auth/logout" method="post">
+              <button type="submit" className={`${navLink} w-full`}><LogOut aria-hidden="true" size={16} /> Logout</button>
+            </form>
           </nav>
           {sessionUser?.role === 'admin' && sessionUser.canManageUsers && !sessionUser.impersonatedBy && (
             <Link href="/admin/users" className="inline-flex min-h-11 items-center rounded-lg border border-amber-300 bg-amber-50 px-2 text-center text-sm font-semibold text-amber-950 hover:bg-amber-100 sm:px-3">

@@ -326,7 +326,6 @@ export async function PATCH(request: Request) {
 
       }
       await client.query('DELETE FROM portal_sessions WHERE user_id = $1', [portalUser.id]);
-      await client.query('UPDATE login_otps SET consumed_at = NOW() WHERE user_id = $1 AND consumed_at IS NULL', [portalUser.id]);
       await client.query('COMMIT');
     } catch (error) {
       await client.query('ROLLBACK');

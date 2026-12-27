@@ -1,0 +1,19 @@
+[Unit]
+Description=Thanda Accounts
+After=network.target postgresql.service
+
+[Service]
+User=thanda_accounts
+WorkingDirectory=/opt/thanda-accounts
+ExecStart=/usr/bin/node server.ts
+Environment=NODE_ENV=production
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

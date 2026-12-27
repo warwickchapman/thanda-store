@@ -74,7 +74,7 @@ function SetPasswordForm() {
         {completedEmail ? <div className="space-y-4 rounded-lg border border-zinc-200 bg-white p-5 shadow-sm">
           <p className="text-sm font-semibold text-green-700">Password set.</p>
           <p className="text-sm text-zinc-600">Sign in as <span className="font-semibold text-zinc-900">{completedEmail}</span>.</p>
-          <Link href={`/login?email=${encodeURIComponent(completedEmail)}`} className="flex h-11 items-center justify-center rounded-md bg-zinc-950 px-4 text-sm font-semibold text-white">Sign in</Link>
+          <Link href="/login" className="flex h-11 items-center justify-center rounded-md bg-zinc-950 px-4 text-sm font-semibold text-white">Sign in</Link>
         </div> : <form onSubmit={submit} className="space-y-4 rounded-lg border border-zinc-200 bg-white p-5 shadow-sm">
           <div>
             <label className="mb-1 block text-sm font-semibold" htmlFor="password">New password</label>

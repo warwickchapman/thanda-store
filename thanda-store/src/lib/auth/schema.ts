@@ -93,16 +93,16 @@ async function ensureAuthSchemaOnce() {
   `);
 
   await pool.query(`
-    CREATE TABLE IF NOT EXISTS login_otps (
-      id BIGSERIAL PRIMARY KEY,
-      user_id BIGINT NOT NULL REFERENCES portal_users(id) ON DELETE CASCADE,
-      otp_hash TEXT NOT NULL,
-      expires_at TIMESTAMPTZ NOT NULL,
-      consumed_at TIMESTAMPTZ,
-      attempts INTEGER NOT NULL DEFAULT 0,
-      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    CREATE TABLE IF NOT EXISTS portal_oidc_logins (
+      browser_hash TEXT PRIMARY KEY,
+      state TEXT NOT NULL,
+      nonce TEXT NOT NULL,
+      verifier TEXT NOT NULL,
+      quote_path TEXT,
+      expires_at TIMESTAMPTZ NOT NULL
     )
   `);
+  await pool.query('CREATE INDEX IF NOT EXISTS portal_oidc_logins_expiry ON portal_oidc_logins(expires_at)');
 
   await pool.query(`
     CREATE TABLE IF NOT EXISTS portal_sessions (
@@ -559,9 +559,6 @@ async function ensureAuthSchemaOnce() {
   );
   await pool.query(
     "CREATE INDEX IF NOT EXISTS portal_sessions_user_idx ON portal_sessions (user_id)",
-  );
-  await pool.query(
-    "CREATE INDEX IF NOT EXISTS login_otps_user_idx ON login_otps (user_id)",
   );
   await pool.query(
     "CREATE INDEX IF NOT EXISTS account_setup_tokens_user_idx ON account_setup_tokens (user_id)",

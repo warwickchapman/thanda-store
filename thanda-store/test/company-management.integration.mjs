@@ -14,7 +14,7 @@ const contacts = {
   'company-b': { name: 'Company B', people: [{ email: 'new-a@example.test', kind: 'additional' }, { email: 'moved-peer@example.test', kind: 'additional' }] },
   'company-c': { name: 'Company C', people: [] },
   'company-d': { name: 'Company D', people: [{ email: 'primary-d@example.test', kind: 'primary' }] },
-  'company-e': { name: 'Company E', people: [{ email: 'a@example.test', kind: 'primary' }, { email: 'new-e@example.test', kind: 'additional' }] },
+  'company-e': { name: 'Company E', people: [{ email: 'new-a@example.test', kind: 'primary' }, { email: 'new-e@example.test', kind: 'additional' }] },
   'company-f': { name: 'Company F', people: [{ email: 'primary-f@example.test', kind: 'primary' }, { email: 'other-f@example.test', kind: 'additional' }] },
   'company-g': { name: 'Company G', people: [{ email: 'primary-g@example.test', kind: 'primary' }, { email: 'other-g@example.test', kind: 'additional' }] },
   'company-legacy': { name: 'Legacy', people: [] },
@@ -27,7 +27,6 @@ try {
     CREATE TABLE portal_users(id BIGSERIAL PRIMARY KEY,email TEXT UNIQUE,password_hash TEXT,role TEXT DEFAULT 'buyer',organisation_id BIGINT REFERENCES organisations(id),
       can_manage_users BOOLEAN DEFAULT false,is_active BOOLEAN DEFAULT true,api_enabled BOOLEAN DEFAULT true,xero_person_kind TEXT DEFAULT 'primary',xero_person_email TEXT,updated_at TIMESTAMPTZ);
     CREATE TABLE portal_sessions(user_id BIGINT,token TEXT);
-    CREATE TABLE login_otps(user_id BIGINT,consumed_at TIMESTAMPTZ);
     CREATE TABLE account_setup_tokens(user_id BIGINT,consumed_at TIMESTAMPTZ);
     CREATE TABLE portal_api_keys(user_id BIGINT,contact_id TEXT,revoked_at TIMESTAMPTZ);
     CREATE TABLE portal_cart_lines(user_id BIGINT,product_id BIGINT);
@@ -40,11 +39,10 @@ try {
     UPDATE portal_users SET role='admin',can_manage_users=true WHERE id=99;
     INSERT INTO contact_supplier_discounts VALUES('company-a','victron',30,now()),('company-a','renogy',20,now()),('company-b','victron',5,now());
     INSERT INTO portal_sessions VALUES(1,'a'),(2,'peer'),(3,'b');
-    INSERT INTO login_otps(user_id) VALUES(1),(2),(3);
     INSERT INTO account_setup_tokens(user_id) VALUES(1),(2),(3);
     INSERT INTO portal_api_keys VALUES(1,'company-a',NULL),(2,'company-a',NULL),(3,'company-b',NULL);
     INSERT INTO portal_cart_lines VALUES(1,10),(2,20),(3,30);`);
-  const tables = ['organisations', 'portal_users', 'portal_sessions', 'login_otps', 'account_setup_tokens', 'portal_api_keys', 'portal_cart_lines', 'contact_supplier_discounts', 'portal_activity_log'];
+  const tables = ['organisations', 'portal_users', 'portal_sessions', 'account_setup_tokens', 'portal_api_keys', 'portal_cart_lines', 'contact_supplier_discounts', 'portal_activity_log'];
   const snapshot = async () => Object.fromEntries(await Promise.all(tables.map(async (table) => [table, (await pool.query(`SELECT row_to_json(t) AS row FROM ${table} t ORDER BY row_to_json(t)::text`)).rows.map((r) => r.row)])));
   const userRow = async (id) => (await pool.query('SELECT * FROM portal_users WHERE id=$1', [id])).rows[0];
   const peer = await userRow(2);
@@ -61,10 +59,8 @@ try {
   assert.equal((await userRow(1)).xero_person_kind, 'additional');
   assert.equal((await pool.query('SELECT 1 FROM portal_sessions WHERE user_id=1')).rowCount, 0);
   assert.equal((await pool.query('SELECT 1 FROM portal_sessions WHERE user_id=2')).rowCount, 1);
-  for (const table of ['login_otps', 'account_setup_tokens']) {
-    assert.ok((await pool.query(`SELECT consumed_at FROM ${table} WHERE user_id=1`)).rows[0].consumed_at);
-    assert.equal((await pool.query(`SELECT consumed_at FROM ${table} WHERE user_id=2`)).rows[0].consumed_at, null);
-  }
+  assert.ok((await pool.query('SELECT consumed_at FROM account_setup_tokens WHERE user_id=1')).rows[0].consumed_at);
+  assert.equal((await pool.query('SELECT consumed_at FROM account_setup_tokens WHERE user_id=2')).rows[0].consumed_at, null);
   const noop = await updateUserEmail(pool, { userId: 1, email: 'new-a@example.test', actor, getContact: async () => { throw new Error('No lookup needed'); } });
   assert.equal(noop.unchanged, true);
   await assert.rejects(() => updateUserEmail(pool, { userId: 1, email: 'peer@example.test', actor, getContact }), /already assigned/);
@@ -72,7 +68,7 @@ try {
   await assert.rejects(() => moveUserCompany(pool, { userId: 2, organisationId: 2, actor, getContact }), /not an eligible/);
   await assert.rejects(() => moveUserCompany(pool, { userId: 1, organisationId: 3, actor, getContact }), /Buyers must/);
   assert.deepEqual(await snapshot(), beforeMove);
-  await pool.query("INSERT INTO portal_sessions VALUES(1,'new'); UPDATE portal_api_keys SET revoked_at=NULL WHERE user_id=1; UPDATE login_otps SET consumed_at=NULL WHERE user_id=1; UPDATE account_setup_tokens SET consumed_at=NULL WHERE user_id=1");
+  await pool.query("INSERT INTO portal_sessions VALUES(1,'new'); UPDATE portal_api_keys SET revoked_at=NULL WHERE user_id=1; UPDATE account_setup_tokens SET consumed_at=NULL WHERE user_id=1");
   await moveUserCompany(pool, { userId: 1, organisationId: 2, actor, getContact });
   assert.equal(Number((await userRow(1)).organisation_id), 2);
   assert.equal((await userRow(1)).api_enabled, false);
@@ -83,7 +79,7 @@ try {
   assert.equal((await pool.query('SELECT 1 FROM portal_cart_lines WHERE user_id=2')).rowCount, 1);
   assert.ok((await pool.query('SELECT revoked_at FROM portal_api_keys WHERE user_id=1')).rows[0].revoked_at);
   assert.equal((await pool.query('SELECT revoked_at FROM portal_api_keys WHERE user_id=2')).rows[0].revoked_at, null);
-  for (const table of ['login_otps', 'account_setup_tokens']) assert.ok((await pool.query(`SELECT consumed_at FROM ${table} WHERE user_id=1`)).rows[0].consumed_at);
+  assert.ok((await pool.query('SELECT consumed_at FROM account_setup_tokens WHERE user_id=1')).rows[0].consumed_at);
   await saveCompanyDiscounts(pool, { organisationId: 2, victron: 27, renogy: 19, actor });
   const prices = (await pool.query("SELECT u.id,d.discount_percent FROM portal_users u JOIN organisations o ON o.id=u.organisation_id JOIN contact_supplier_discounts d ON d.contact_id=o.xero_contact_id AND d.supplier='victron' ORDER BY u.id")).rows;
   assert.deepEqual(prices.map((row) => [Number(row.id), Number(row.discount_percent)]), [[1,27],[2,30],[3,27]]);
@@ -129,7 +125,7 @@ try {
   await assert.rejects(() => createCompany(pool, { contactId: 'company-legacy', victron: 15, renogy: 25, actor, getContact }), /already has/);
   const beforeDuplicate = await snapshot();
   await assert.rejects(() => createCompany(pool, { contactId: 'company-e', victron: 15, renogy: 25, actor, getContact,
-    selectedPeople: [{ email: 'new-e@example.test', passwordHash: 'unusable-hash' }, { email: 'a@example.test', passwordHash: 'unusable-hash' }] }), /already/);
+    selectedPeople: [{ email: 'new-e@example.test', passwordHash: 'unusable-hash' }, { email: 'new-a@example.test', passwordHash: 'unusable-hash' }] }), /already/);
   assert.deepEqual(await snapshot(), beforeDuplicate);
   const self = await updateUserEmail(pool, { userId: 99, email: 'new-admin@example.test', actor, getContact: async () => { throw new Error('Staff must not look up Xero'); } });
   assert.equal(self.signedOut, true);

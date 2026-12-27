@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import pg from 'pg';
-import { issueLoginOtp, finishLogin, issueAccountSetupToken, finishAccountSetup } from '../src/lib/auth/login.mjs';
+import { issueAccountSetupToken, finishAccountSetup } from '../src/lib/auth/login.mjs';
 import { issueApiKey, tokenHash } from '../src/lib/commerce/api-keys.mjs';
 import { updateUserEmail, moveUserCompany } from '../src/lib/admin/company-management.mjs';
 
@@ -62,7 +62,6 @@ try {
     CREATE TABLE portal_users(id BIGINT PRIMARY KEY,email TEXT UNIQUE,organisation_id BIGINT,role TEXT DEFAULT 'buyer',is_active BOOLEAN DEFAULT true,
       archived_at TIMESTAMPTZ,api_enabled BOOLEAN DEFAULT true,password_hash TEXT,xero_person_kind TEXT,xero_person_email TEXT,updated_at TIMESTAMPTZ);
     CREATE TABLE portal_sessions(user_id BIGINT,session_hash TEXT,expires_at TIMESTAMPTZ);
-    CREATE TABLE login_otps(id BIGSERIAL PRIMARY KEY,user_id BIGINT,otp_hash TEXT,created_at TIMESTAMPTZ DEFAULT now(),expires_at TIMESTAMPTZ,consumed_at TIMESTAMPTZ,attempts INT DEFAULT 0);
     CREATE TABLE account_setup_tokens(user_id BIGINT,token_hash TEXT UNIQUE,created_at TIMESTAMPTZ DEFAULT now(),expires_at TIMESTAMPTZ,consumed_at TIMESTAMPTZ);
     CREATE TABLE portal_api_keys(id UUID,user_id BIGINT,contact_id TEXT,name TEXT,token_hash TEXT,prefix TEXT,revoked_at TIMESTAMPTZ);
     CREATE TABLE portal_cart_lines(user_id BIGINT,product_id BIGINT);
@@ -70,10 +69,9 @@ try {
     INSERT INTO organisations VALUES(1,'A','company-a','A'),(2,'B','company-b','B'),(3,'Staff',NULL,NULL);
     INSERT INTO portal_users(id,email,organisation_id,password_hash) VALUES(1,'old@example.test',1,'original-password-hash');`);
   async function reset() {
-    await pool.query(`TRUNCATE portal_sessions,login_otps,account_setup_tokens,portal_api_keys,portal_cart_lines,portal_activity_log;
+    await pool.query(`TRUNCATE portal_sessions,account_setup_tokens,portal_api_keys,portal_cart_lines,portal_activity_log;
       UPDATE portal_users SET email='old@example.test',organisation_id=1,api_enabled=true,is_active=true,archived_at=NULL,password_hash='original-password-hash' WHERE id=1`);
     await pool.query("INSERT INTO portal_sessions VALUES(1,$1,now()+interval '1 day')", [tokenHash('existing-session')]);
-    await pool.query("INSERT INTO login_otps(user_id,otp_hash,expires_at) VALUES(1,$1,now()+interval '10 minutes')", [tokenHash('123456')]);
     await pool.query("INSERT INTO account_setup_tokens(user_id,token_hash,expires_at) VALUES(1,$1,now()+interval '1 day')", [tokenHash('existing-setup')]);
   }
   const count = async (table, where = 'true') => (await pool.query(`SELECT count(*)::int n FROM ${table} WHERE ${where}`)).rows[0].n;
@@ -86,30 +84,31 @@ try {
   await editEntered.promise;
   // These all captured the old identity before the administrator's edit.
   const keyAfterEdit = issueApiKey(auth, { user: apiUser, name: 'racing', sessionToken: 'existing-session' }).catch(error => error);
-  const otpAfterEdit = issueLoginOtp(auth, expected);
   const resetAfterEdit = issueAccountSetupToken(auth, expected);
-  const loginAfterEdit = finishLogin(auth, expected, '123456');
   const setupAfterEdit = finishAccountSetup(auth, 'existing-setup', async () => 'must-not-save');
-  await waitForBlocked('auth', 5);
+  await waitForBlocked('auth', 3);
   releaseEdit.resolve(); await edit;
-  const denied = await Promise.all([keyAfterEdit, otpAfterEdit, resetAfterEdit, loginAfterEdit, setupAfterEdit]);
+  const denied = await Promise.all([keyAfterEdit, resetAfterEdit, setupAfterEdit]);
   assert.match(denied[0].message, /account changed/);
-  assert.deepEqual(denied.slice(1), [null, null, null, null]);
+  assert.deepEqual(denied.slice(1), [null, null]);
   assert.equal(await count('portal_api_keys'), 0);
   assert.equal(await count('portal_sessions'), 0);
   assert.equal((await pool.query('SELECT password_hash FROM portal_users WHERE id=1')).rows[0].password_hash, expected.passwordHash);
-  console.log('PASS: email edit blocks all in-flight old-identity key, OTP, reset and session issuance.');
+  console.log('PASS: an email edit blocks old-identity API keys and password resets.');
 
   await reset();
-  const sessionGate = gateQuery(auth, /INSERT INTO portal_sessions/);
-  const login = finishLogin(sessionGate.pool, expected, '123456');
-  await sessionGate.entered;
+  const resetGate = gateQuery(auth, /INSERT INTO account_setup_tokens/);
+  const issue = issueAccountSetupToken(resetGate.pool, expected);
+  await resetGate.entered;
   const movement = move();
   await waitForBlocked('companies');
-  sessionGate.release(); assert.ok(await login); await movement;
-  assert.equal(await count('portal_sessions'), 0, 'Move must revoke the session created just before it');
-  assert.equal(await finishLogin(pool, { ...expected, organisationId: 2 }, '123456'), null);
-  console.log('PASS: OTP consumption and session insertion are atomic against a company move.');
+  resetGate.release();
+  const resetToken = await issue;
+  assert.ok(resetToken);
+  await movement;
+  assert.equal(await count('portal_sessions'), 0);
+  assert.equal(await finishAccountSetup(pool, resetToken, async () => 'must-not-save'), null);
+  console.log('PASS: moving a user revokes a reset link issued immediately before the move.');
 
   await reset();
   const keyGate = gateQuery(auth, /INSERT INTO portal_api_keys/);
@@ -131,26 +130,25 @@ try {
   await waitForBlocked('companies');
   releaseSetup.resolve(); assert.equal(await completion, expected.email); await moveAfterSetup;
   assert.equal(await finishAccountSetup(pool, 'existing-setup', async () => 'must-not-save'), null);
-  assert.equal(await count('login_otps', 'consumed_at IS NULL'), 0);
+  assert.equal(await count('account_setup_tokens', 'consumed_at IS NULL'), 0);
   console.log('PASS: setup completion uses user-before-token locks without a move deadlock or reusable credential.');
 
   await reset();
-  await pool.query('DELETE FROM portal_sessions');
-  const attempts = await Promise.all([finishLogin(auth, expected, '123456'), finishLogin(auth, expected, '123456')]);
+  const attempts = await Promise.all([
+    finishAccountSetup(auth, 'existing-setup', async () => 'first'),
+    finishAccountSetup(auth, 'existing-setup', async () => 'second'),
+  ]);
   assert.equal(attempts.filter(Boolean).length, 1);
-  assert.equal(await count('portal_sessions'), 1);
-  assert.equal(await finishLogin(auth, expected, '123456'), null);
-  console.log('PASS: concurrent verification can consume a login code only once.');
+  assert.equal(await count('account_setup_tokens', 'consumed_at IS NULL'), 0);
+  console.log('PASS: concurrent resets can consume a setup link only once.');
 
   await reset();
   await pool.query('DELETE FROM portal_sessions');
   await assert.rejects(() => issueApiKey(pool, { user: apiUser, name: 'stale-session', sessionToken: 'existing-session' }), /session ended/);
-  await pool.query("UPDATE portal_users SET password_hash='changed' WHERE id=1");
-  assert.equal(await issueLoginOtp(pool, expected), null);
   await pool.query('UPDATE portal_users SET is_active=false WHERE id=1');
   assert.equal(await issueAccountSetupToken(pool, expected), null);
   assert.equal(await finishAccountSetup(pool, 'existing-setup', async () => 'must-not-save'), null);
-  console.log('PASS: stale sessions, changed passwords and disabled accounts cannot issue credentials.');
+  console.log('PASS: stale sessions and disabled accounts cannot issue credentials.');
 } finally {
   releaseGates.forEach((release) => release());
   await Promise.all(pools.map((entry) => entry.end()));

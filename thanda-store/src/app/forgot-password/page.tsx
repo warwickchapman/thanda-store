@@ -66,7 +66,7 @@ function ForgotPasswordForm() {
             {busy ? 'Sending reset link...' : 'Email reset link'}
           </button>
         </form>
-        <Link href={`/login?email=${encodeURIComponent(email)}`} className="mt-2 flex min-h-11 items-center justify-center text-center text-sm font-semibold text-zinc-600">Back to sign in</Link>
+        <Link href="/login" className="mt-2 flex min-h-11 items-center justify-center text-center text-sm font-semibold text-zinc-600">Back to sign in</Link>
       </div>
     </main>
   );

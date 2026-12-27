@@ -4,6 +4,9 @@ All notable production-facing changes are recorded here. This project does not y
 
 ## Unreleased
 
+- Store and Live now use Thanda Accounts. Keep your existing Store password, enter the emailed code once, and open either application in the same browser. Existing quote links still take you to the selected quote. Viewing a customer in Store does not sign you in to other services as that customer.
+- The old Store sign-in endpoints are retired. Invitations and password resets still start in Store. Live diagnostics requires separate approval and an existing permission.
+
 - Updated the Renogy warehouse refresh to use the Partner Portal’s current account check, sign-in process and product search. This fixes the 404 that stopped stock and pricing updates before the export. The Store verifies the replacement session before saving it and stops for operator help if Renogy requires an account choice.
 - Older Renogy listings with mixed-case product codes now receive the same stock and price updates as their uppercase equivalents when both refer to the same supplier item.
 

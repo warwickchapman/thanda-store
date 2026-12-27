@@ -35,7 +35,7 @@ For a developer-focused Xero implementation handoff, see [Xero Integration Hando
 - **Victron inbound stock:** The hourly E-Order job reads the Shipments and Backorders APIs and stores a local, transient planning snapshot. Billed invoice quantities create or extend expected inbound orders; E-Order status never confirms receipt. Administrators physically count deliveries and use **Confirm all** or **Confirm partial**. Receipt requests the existing debounced Xero Items reconciliation but never writes KZN stock directly. Shipment references containing `RMA` are excluded.
 - **Victron replenishment:** `/admin/replenishment` uses only local PostgreSQL data: cached Xero sales over 30 and 90 days, Xero-sourced KZN stock, unreceived inbound quantities, current Victron backorders, configured minimum stock levels, and an optional provisional E-Order cart. It groups replacement SKU families and recommends the current SKU using the higher daily demand rate, a 5-day supplier lead time, 2 days of safety stock, and a 14-day target cover. Backorder quantities already represented by an open inbound balance on the same order and SKU family are not counted twice. The cart remains a replaceable HTML upload because E-Order exposes no cart API. A 120V-only cart SKU gets a US flag, voltage label and pink row. The warning uses saved evidence for the ordered SKU or its equivalent retail packaging, and shows the actual ordered SKU when the table displays a replacement family. Unmatched 120V cart lines appear under the E-Order cart summary. This adds zero provider calls.
 - **Victron stock minima:** `/admin/victron-stock-minima` is the ongoing maintenance screen for minimum KZN stock by current Victron SKU. The initial positive levels were seeded once from the Victron stock-sheet workbook; values are thereafter maintained here, rather than by recurring spreadsheet import.
-- **Authentication:** Email/password plus a Resend-delivered email OTP. Email is the sole portal login identifier. Each buyer organisation must be linked to a Xero contact before a buyer can log in. A buyer can request a new one-use password setup link from `/forgot-password`.
+- [Thanda Accounts](docs/thanda-accounts.md) provides one sign-in for Store and Live. Buyers still require an active Store account and linked Xero company.
 - **Customer accounts:** `/accounts` serves company-scoped quotes, invoices and credit notes from a local Xero document snapshot. It never exposes Xero public links or documents belonging to another Xero contact. PDFs are fetched only after the current portal user's linked Contact ID has been checked.
 - **Images:** Original supplier image URLs remain in PostgreSQL. The first catalogue response that finds a missing thumbnail starts background WebP generation; the current response falls back to the supplier original.
 
@@ -156,7 +156,7 @@ and recovery. Check stock handling with `node --test test/renogy-stock.test.mjs`
 `VICTRON_THANDA_DISCOUNT_FACTOR` defaults to `0.525`, meaning the Victron E-Order account price is Thanda's price after a 47.5% distributor discount from retail.
 `XERO_CLIENT_ID` and `XERO_CLIENT_SECRET` are OAuth app credentials from Xero. `XERO_CONNECT_SECRET` protects the one-off `/api/xero/connect` URL because API routes are not behind the storefront Basic Auth middleware. `XERO_WEBHOOK_KEY` is distinct from OAuth credentials and must be configured in the PM2 environment that serves Next.js, not only in the systemd worker environment.
 `DEFAULT_B2B_DISCOUNT_PERCENT` is the fallback discount when a user has no supplier-specific discount. The API clamps it to a maximum of 40% off list price.
-`RESEND_API_KEY` enables email OTP delivery through Resend. `OTP_FROM_EMAIL` defaults to `Thanda Store <sales@thanda.solar>`.
+`RESEND_API_KEY` enables Store email delivery through Resend. `OTP_FROM_EMAIL` defaults to `Thanda Store <sales@thanda.solar>`.
 `PORTAL_BASE_URL` is the public portal URL used in account setup and password-reset emails. It defaults to `https://store.thanda.solar`.
 `PRODUCT_THUMBNAIL_SIZE`, `PRODUCT_THUMBNAIL_IMAGE_BOX_SIZE`, and `PRODUCT_THUMBNAIL_QUALITY` control generated WebP framing. The defaults are appropriate for the current product cards; change them only when redesigning the image treatment.
 
@@ -288,7 +288,7 @@ Validation: `node --test test/*.test.mjs` covers pure contracts. The company and
 
 ## Portal users and OTP login
 
-The storefront uses internal portal users with email OTP verification. Passwords are hashed in PostgreSQL and OTPs are stored as hashes with a short expiry.
+[Thanda Accounts](docs/thanda-accounts.md) checks the password and emailed code, then Store opens a local session for an eligible user. Configure `ACCOUNTS_CLIENT_SECRET` in the Store runtime. Keep client secrets outside Git.
 
 Administrators can view User Admin at `/admin/users`. The page shows a compact Xero connection indicator; **Admin → Settings** contains the global connection details, cached allowance and reconnect control. Any portal administrator can reconnect Xero because the integration is global; only an administrator with **Manage users** permission can invite people, alter roles or permissions, edit account setup, or enable and disable accounts. This avoids granting customer/account-management powers to every administrator. A user manager can create an internal administrator without a Xero customer contact; those internal accounts are kept in the local **Thanda staff** organisation. Buyer invitations remain linked to a Xero customer contact.
 
@@ -309,7 +309,7 @@ Customer view lasts up to one hour. Cart changes and quote requests use the buye
 
 1. Open **Companies**, expand **Add company**, enter a company name or primary contact email, and select **Search Xero**. Each explicit search asks the Hub for current Xero matches. Choose the correct company by name and Xero Contact ID, then select the primary and/or additional people who should receive Store access. Set the discounts and create the company. A company may be created without buyers; no person is activated unless selected. The selected people receive single-use seven-day setup invitations. If a selected email is missing from the current Xero contact or belongs to another Store user, creation stops without adding the company. The company name comes from Xero and its Contact ID stays fixed.
 2. Search the compact **existing Store companies** list and click a company row to expand its pricing, portal users and Xero people controls. Links to a specific company open that row automatically. For a company already in the Store without a primary buyer, use **Invite primary contact** in the expanded row. For additional people, use **Add user** in User Admin or show the eligible Xero people in the expanded row and enable one. The email must belong to that contact's eligible primary/additional people. If sending fails after account creation, the page reports the failure and a user manager can resend from the user page.
-3. The buyer chooses their own password, then signs in with their email, password and a short-lived email OTP. The verification step focuses the code field after each send, lets them resend after 30 seconds, and signs in automatically when a complete six-digit code is entered or pasted.
+3. The buyer chooses their password, opens Store and selects **Continue with Thanda Accounts**. Enter the email, password and the six-digit code, then select **Sign in**.
 
 The admin never sets, stores or communicates the buyer password. For an active account without a pending setup link, User Admin exposes **Send password reset**. Buyers can also use **Forgot password?** on the sign-in page. It always returns the same confirmation regardless of account existence, and sends a new single-use seven-day setup link only for a login-eligible user. Reset emails are limited to one per account per minute. Disable an account to block future session checks without deleting its audit trail.
 
@@ -325,7 +325,7 @@ Company listing, pricing and membership bookkeeping read and write local Postgre
 
 Buyer invitations require a Xero contact link. Non-admin users cannot complete login until their organisation is linked to Xero.
 
-For email OTP, configure Resend:
+For Store invitation and recovery mail, configure Resend in the Store environment. Accounts has a separate protected runtime configuration for login codes.
 
 ```bash
 RESEND_API_KEY=re_...
