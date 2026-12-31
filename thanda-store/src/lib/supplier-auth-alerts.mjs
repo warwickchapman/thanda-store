@@ -31,6 +31,7 @@ export async function ensureSupplierAuthSchema(pool) {
       last_error TEXT, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       UNIQUE(incident_id,recipient)
     );
+    ALTER TABLE supplier_auth_emails ADD COLUMN IF NOT EXISTS last_send_attempt_at TIMESTAMPTZ;
     CREATE TABLE IF NOT EXISTS portal_notification_state (
       id BOOLEAN PRIMARY KEY DEFAULT true CHECK(id), next_allowed_at TIMESTAMPTZ,
       last_response JSONB NOT NULL DEFAULT '{}'::jsonb, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -89,6 +90,6 @@ export async function supplierAuthAlerts(pool) {
 export function authEmailPayload(recipient, openedAt, { from, baseUrl }) {
   return {
     from, to: recipient, subject: 'Thanda Store: Renogy login needs attention',
-    text: `Renogy authentication has failed. Supplier stock and catalogue updates cannot continue.\n\nFirst detected: ${new Date(openedAt).toISOString()}\n\nAsk the Store maintainer to configure or update the Renogy partner login on the server, then verify authentication. Existing quantities may be stale or unknown.\n\nReview: ${baseUrl.replace(/\/$/, '')}/admin/data-health\n\nThis email is sent once per administrator for this incident. The admin banner remains until authentication is verified again.`,
+    text: `Renogy authentication has failed. Supplier stock and catalogue updates cannot continue.\n\nFirst detected: ${new Date(openedAt).toISOString()}\n\nAsk the Store maintainer to check the Renogy partner login and verify the catalogue refresh. Existing quantities may be stale or unknown.\n\nReview: ${baseUrl.replace(/\/$/, '')}/admin/data-health\n\nEach administrator receives at most one Renogy login alert per day (South African time). The admin banner remains until the incident clears.`,
   };
 }

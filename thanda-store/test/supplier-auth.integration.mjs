@@ -60,6 +60,10 @@ const server = http.createServer(async (request, response) => {
   let text = '';
   for await (const chunk of request) text += chunk;
   const body = JSON.parse(text);
+  if (request.url === '/api/pp/report/item/export' && mode === 'reject_export') {
+    assert.equal(request.headers.authorization, freshToken);
+    return send({ code: 401 }, 401);
+  }
   assert.equal(request.headers.authorization, undefined, 'A rejected token must not be forwarded to the login endpoints.');
   if (request.url === accountRoutes.prelogin) {
     assert.deepEqual(body, { email, password }, 'Passwords must retain meaningful spaces.');
@@ -80,7 +84,7 @@ const server = http.createServer(async (request, response) => {
   return send({ code: 200, data: { token: freshToken } });
 });
 async function run({ credentials = false, authOnly = true } = {}) {
-  const env = { ...process.env, DATABASE_URL: url.toString(), RENOGY_BASE_URL: `http://127.0.0.1:${server.address().port}/api/sc/portal`,
+  const env = { ...process.env, DATABASE_URL: url.toString(), RENOGY_PRODUCT_SOURCE: 'export', RENOGY_BASE_URL: `http://127.0.0.1:${server.address().port}/api/sc/portal`,
     RENOGY_TOKEN_CACHE_FILE: tokenFile, RENOGY_BEARER_TOKEN: expiredToken, RENOGY_EMAIL: credentials ? email : '', RENOGY_PASSWORD: credentials ? password : '' };
   const child = spawn(process.execPath, ['scripts/sync-renogy-products.mjs', ...(authOnly ? ['--check-auth'] : [])], { env, stdio: ['ignore','pipe','pipe'] });
   let output = ''; child.stdout.on('data', data => { output += data; }); child.stderr.on('data', data => { output += data; });
@@ -98,6 +102,11 @@ async function failedCheck(expectedRequests) {
 }
 async function incident() { return (await pool.query("SELECT * FROM supplier_auth_incidents WHERE source_id='renogy'")).rows[0]; }
 async function due() { await pool.query("UPDATE supplier_auth_emails SET next_attempt_at=NOW() WHERE state IN ('pending','accepted')"); }
+const midnight = "(date_trunc('day', NOW() AT TIME ZONE 'Africa/Johannesburg') AT TIME ZONE 'Africa/Johannesburg')";
+async function moveSendsToYesterday() {
+  await pool.query(`UPDATE supplier_auth_emails SET first_attempt_at=${midnight}-interval '1 second',
+    last_send_attempt_at=${midnight}-interval '1 second' WHERE first_attempt_at IS NOT NULL`);
+}
 const emails = [];
 const delivered = async (endpoint, init) => {
   assert.ok(endpoint.startsWith('https://api.resend.com/emails'));
@@ -122,7 +131,8 @@ try {
   assert.match(sync.last_error, /authentication failed/);
   assert.equal((await pool.query("SELECT to_regclass('products') AS name")).rows[0].name, null, 'Failed authentication must not create or rewrite catalogue stock.');
   process.env.RESEND_API_KEY = 'synthetic-email-key';
-  assert.equal((await worker()).calls, 2);
+  const simultaneous = await Promise.all([worker(), worker()]);
+  assert.equal(simultaneous[0].calls + simultaneous[1].calls, 2, 'Overlapping workers share one send per administrator.');
   assert.deepEqual(emails.map(e => e.payload.to).sort(), ['admin1@example.test','admin2@example.test']);
   assert.equal((await worker()).calls, 0, 'Repeated worker runs do not repeat emails.');
   await due(); assert.equal((await worker()).calls, 2);
@@ -153,6 +163,39 @@ try {
   assert.equal(requests.length, rateRequests, 'Renogy Retry-After survives job restarts and skips locally.');
   assert.equal((await supplierAuthAlerts(pool)).length, 0);
   await pool.query('UPDATE renogy_retry_state SET next_allowed_at=NULL');
+
+  // Reproduce the live failure: account verification succeeds, but even the
+  // renewed session cannot export. A five-minute retry must keep the incident.
+  mode = 'reject_export';
+  const exportPath = '/api/pp/report/item/export';
+  let exportIncident;
+  for (let i = 0; i < 2; i++) {
+    const start = requests.length;
+    assert.equal((await run({ credentials: true, authOnly: false })).code, 1);
+    assert.deepEqual(requests.slice(start), [accountRoutes.info, exportPath, ...renewalRequests.slice(1), exportPath]);
+    const current = await incident();
+    assert.equal(current.resolved_at, null);
+    exportIncident ??= current.incident_id;
+    assert.equal(current.incident_id, exportIncident);
+  }
+  // Upgrade a pre-limit outbox with sends at the very start of the SAST day.
+  await pool.query(`ALTER TABLE supplier_auth_emails DROP COLUMN last_send_attempt_at;
+    UPDATE supplier_auth_emails SET first_attempt_at=${midnight};
+    UPDATE portal_users SET email=upper(email) WHERE id=1;`);
+  assert.equal((await worker()).calls, 0, 'Earlier sends today count across incidents and email casing changes.');
+  assert.equal((await supplierAuthAlerts(pool))[0].email_pending, 2);
+  await pool.query('UPDATE portal_users SET is_active=true WHERE id=3');
+  assert.equal((await worker()).calls, 1, 'An administrator without an earlier alert can still receive one.');
+  assert.equal(emails.at(-1).payload.to, 'inactive@example.test');
+  await due();
+  assert.equal((await worker()).calls, 1, 'Delivery polling is independent of the send limit.');
+  assert.equal(emails.length, 3);
+  await pool.query('UPDATE portal_users SET is_active=false WHERE id=3');
+  await resolveRenogyAuthFailure(pool);
+  assert.equal((await worker()).calls, 0);
+  const cancelled = await pool.query("SELECT id FROM supplier_auth_emails WHERE incident_id=$1 AND state='cancelled' AND attempts=0", [exportIncident]);
+  assert.equal(cancelled.rowCount, 2, 'Recovery cancels deferred emails without contacting Resend.');
+
   await fs.writeFile(tokenFile, expiredCache, { mode: 0o600 });
   mode = 'invalid_login';
   await failedCheck(renewalRequests.slice(0, 2));
@@ -175,6 +218,8 @@ try {
   const requestsAfterLimit = requests.length;
   assert.equal((await run({ credentials: true })).code, 75);
   assert.equal(requests.length, requestsAfterLimit, 'A cooldown during renewal must skip further requests.');
+  assert.equal((await worker()).calls, 0, 'Reopening again today cannot bypass the limit.');
+  await moveSendsToYesterday();
   const limited = await worker(async () => Response.json({ name: 'rate_limit_exceeded' }, { status: 429, headers: { 'Retry-After': '120' } }));
   assert.equal(limited.calls, 1);
   assert.ok(new Date((await pool.query('SELECT next_allowed_at FROM portal_notification_state')).rows[0].next_allowed_at).getTime() > Date.now() + 110_000);
@@ -188,12 +233,25 @@ try {
   await due(); await worker(async () => Response.json({ last_event: 'bounced' }));
   assert.equal((await supplierAuthAlerts(pool))[0].email_failed, 1, 'Delivery failure is visible with the incident.');
   await resolveRenogyAuthFailure(pool); await recordRenogyAuthFailure(pool);
-  await worker(async () => { throw new Error('Synthetic timeout'); });
+  assert.equal((await worker()).calls, 0, 'A bounce does not trigger a new message today.');
+  await moveSendsToYesterday();
+  const timeout = async () => { throw new Error('Synthetic timeout'); };
+  assert.equal((await worker(timeout)).calls, 1, 'An unresolved deferred alert becomes eligible after midnight.');
+  await moveSendsToYesterday();
+  await due();
+  // Keep the simulated retry within 23 hours, even if the test runs late at night.
+  const { rows: [clock] } = await pool.query(`SELECT ${midnight} + interval '1 hour' AS morning`);
+  const retry = await runSupplierAuthNotifications(pool, { fetcher: timeout, pause: async () => {}, now: () => clock.morning.getTime() });
+  assert.equal(retry.calls, 1);
+  await resolveRenogyAuthFailure(pool); await recordRenogyAuthFailure(pool);
+  assert.equal((await worker()).calls, 0, 'A prior-day job retried today may have succeeded despite a timeout.');
+  await moveSendsToYesterday();
+  assert.equal((await worker(timeout)).calls, 1);
   await pool.query("UPDATE supplier_auth_emails SET first_attempt_at=NOW()-interval '24 hours',next_attempt_at=NOW() WHERE state='pending'");
   assert.equal((await worker()).calls, 0, 'Do not retry outside provider idempotency retention.');
   await resolveRenogyAuthFailure(pool); await worker();
   assert.equal((await supplierAuthAlerts(pool)).length, 0);
-  console.log('PASS: real Renogy job auth failure/renewal/cache/secrecy, incident dedup/recovery, active-admin emails, delivery checks, Retry-After, stable uncertain retries and retry expiry. No live provider calls.');
+  console.log('PASS: Renogy job renewal, export rejection, incident recovery, daily email limits, delivery checks, Retry-After, uncertain retries and expiry. No live provider calls.');
 } finally {
   await new Promise(resolve => server.close(resolve)); await fs.rm(directory, { recursive: true, force: true });
   await pool.end(); await root.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`); await root.end();

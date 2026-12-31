@@ -2,8 +2,8 @@ import crypto from 'node:crypto';
 import { authEmailPayload, ensureSupplierAuthSchema } from './supplier-auth-alerts.mjs';
 import { deliveryState } from './commerce/notifications.mjs';
 
-// Uses the same Resend cooldown and lock as quote notifications. Each incident
-// sends once/admin (stable idempotency key), at most five attempts within 23h,
+// Uses the same Resend cooldown and lock as quote notifications. Each address
+// gets at most one message per incident and per SAST day, five attempts within 23h,
 // and at most three delivery checks. No supplier or Xero requests are made.
 export async function runSupplierAuthNotifications(pool, { fetcher = fetch, pause = ms => new Promise(r => setTimeout(r, ms)), now = () => Date.now() } = {}) {
   await ensureSupplierAuthSchema(pool);
@@ -38,8 +38,21 @@ export async function runSupplierAuthNotifications(pool, { fetcher = fetch, paus
     while (calls < 8 && now() < deadline) {
       const state = (await db.query('SELECT next_allowed_at FROM portal_notification_state WHERE id=true')).rows[0];
       if (state?.next_allowed_at && new Date(state.next_allowed_at).getTime() > now()) break;
-      const job = (await db.query(`SELECT * FROM supplier_auth_emails WHERE state IN ('pending','accepted')
-        AND next_attempt_at<=NOW() ORDER BY next_attempt_at,id LIMIT 1`)).rows[0];
+      // A reopened incident gets a new job ID. Only the same idempotency key
+      // may retry today, even if an earlier POST timed out or was later cancelled.
+      // For pre-upgrade retries, updated_at is the latest possible send time.
+      const job = (await db.query(`SELECT e.* FROM supplier_auth_emails e
+        JOIN supplier_auth_incidents i ON i.incident_id=e.incident_id AND i.resolved_at IS NULL
+        WHERE e.state IN ('pending','accepted') AND e.next_attempt_at<=NOW()
+          AND (e.state='accepted' OR NOT EXISTS (
+            SELECT 1 FROM supplier_auth_emails prior
+            WHERE prior.source_id=e.source_id AND prior.id<>e.id
+              AND lower(trim(prior.recipient))=lower(trim(e.recipient))
+              AND COALESCE(prior.last_send_attempt_at,
+                CASE WHEN prior.attempts>1 THEN prior.updated_at END, prior.first_attempt_at)
+                >= date_trunc('day', NOW(), 'Africa/Johannesburg')
+          ))
+        ORDER BY e.next_attempt_at,e.id LIMIT 1`)).rows[0];
       if (!job) break;
       const sending = job.state === 'pending';
       if ((sending && (job.attempts >= 5 || (job.first_attempt_at && now() - new Date(job.first_attempt_at).getTime() > 23 * 3600_000)))
@@ -47,7 +60,9 @@ export async function runSupplierAuthNotifications(pool, { fetcher = fetch, paus
         await db.query("UPDATE supplier_auth_emails SET state='unconfirmed',last_error='Automatic email retry or delivery-check limit reached.',updated_at=NOW() WHERE id=$1", [job.id]);
         continue;
       }
+      // Reserve the day before contacting Resend, including on a retry after midnight.
       await db.query(`UPDATE supplier_auth_emails SET attempts=attempts+$2,status_checks=status_checks+$3,
+        last_send_attempt_at=CASE WHEN $2=1 THEN NOW() ELSE last_send_attempt_at END,
         first_attempt_at=COALESCE(first_attempt_at,NOW()),next_attempt_at=NOW()+interval '2 minutes' WHERE id=$1`, [job.id, sending ? 1 : 0, sending ? 0 : 1]);
       calls++;
       try {

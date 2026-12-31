@@ -51,7 +51,7 @@ export function AdminAlerts({ children }: { children: ReactNode }) {
     {isAdmin && usage && pathname !== '/admin/settings' && <XeroUsageBanner observation={usage} unavailable={unavailable} />}
     {isAdmin && alerts.length > 0 && <aside role="alert" aria-label="Supplier authentication alert" className="border-b border-red-300 bg-red-50 px-4 py-3 text-sm text-red-950">
       <div className="mx-auto max-w-7xl space-y-1">
-        {alerts.map(alert => <p key={alert.source_id}><strong>{alert.source_id === 'renogy' ? 'Renogy' : 'Supplier'} login needs attention.</strong> Supplier stock updates cannot continue. Ask the Store maintainer to restore the partner login. {alert.email_failed > 0 ? 'Email alert delivery also needs attention.' : alert.email_pending > 0 || !alert.email_accepted ? 'Administrator email alerts are pending.' : 'Administrator email alerts have been accepted.'}</p>)}
+        {alerts.map(alert => <p key={alert.source_id}><strong>{alert.source_id === 'renogy' ? 'Renogy' : 'Supplier'} login needs attention.</strong> Supplier stock updates cannot continue. Ask the Store maintainer to check the partner login and catalogue refresh. {alert.email_failed > 0 ? 'Email alert delivery also needs attention.' : alert.email_pending > 0 || !alert.email_accepted ? 'Administrator emails are pending, limited to one per address per day.' : 'Administrator email alerts have been accepted.'}</p>)}
         <Link href="/admin/data-health" className="inline-block font-semibold underline">Review data health</Link>
         {unavailable && <p className="text-xs">The latest alert status could not be checked. The last known alert remains visible.</p>}
       </div>

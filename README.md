@@ -736,8 +736,11 @@ verifies the contact ID before atomically replacing the `0600` token cache.
 If the portal requires interactive verification or account selection, the
 operator must complete that step in Renogy. The worker never guesses an
 account or submits email verification codes. A failed renewal stops the run.
-Successful account verification clears the login incident. Check **Admin > Data
-health** after the next scheduled run for the import outcome and stock timestamps.
+Scheduled jobs clear the login incident after completing the authenticated
+catalogue work. An account check can succeed while the export still rejects
+the session. An explicit `--check-auth` still clears the incident on successful
+account verification. Check **Admin > Data health** after the next scheduled
+run for the import outcome and stock timestamps.
 Renogy HTTP/body `429` responses stop the job and persist `Retry-After` plus
 returned rate-limit headers in `renogy_retry_state`. Scheduled jobs and auth-only
 checks skip locally until that deadline; they never bypass a supplier cooldown.
@@ -749,7 +752,12 @@ after verified recovery. Buyers and customer-view sessions cannot read these
 alerts. Repeated failed jobs retain the same incident; the banner has no dismiss
 control. It also warns when alert emails fail or exhaust their retry window.
 
-The auth-alert worker emails each active administrator once per incident.
+The auth-alert worker sends at most one Renogy email per active admin address
+per South African calendar day, even across separate incidents. A continuing
+incident still gets just one email per address. If another incident opens
+on the same day, its email waits until midnight in `Africa/Johannesburg`.
+Recovery or loss of admin access cancels outstanding mail. The banner stays
+visible throughout an unresolved incident, including while mail is waiting.
 Email acceptance is distinguished from delivery; bounced/failed delivery is
 reported locally. It reuses the protected Resend configuration and shared email
 cooldown/worker lock already used by quote notifications. Install its timer after
@@ -781,11 +789,17 @@ Renogy's numeric allowance is unverified. The job retains its request timeouts,
 single-run lock and persistent cooldown. Store browsing, admin status checks
 and banners add zero supplier calls. The sync makes zero Xero calls.
 
-Resend sends one message/admin/incident, with at most five send attempts inside
-23 hours and three delivery checks (at most eight requests/admin/incident),
-eight requests/worker run and a 40-second run budget. With no incident it makes
-zero email-provider calls. Persistent idempotency keys and immutable payloads
-prevent repeat sends on ambiguous outcomes. The worker paces at one request/sec,
+The daily check reads PostgreSQL under the shared worker lock. It adds zero
+Renogy, Xero or Resend calls, including on first use. The worker normally
+makes one Resend POST and one delivery GET per newly alerted address, or
+zero requests when idle or all mail is deferred. Each message is limited to
+five send attempts inside 23 hours and three delivery checks. Each run stops
+at eight requests or 40 seconds. Delivery checks may carry over into another
+day. Before each POST the worker records the attempt against the address,
+including retries that cross midnight. A timeout can hide an accepted email,
+so only the same message may retry with its original idempotency key and
+unchanged payload that day. Delivery checks never reserve a new day.
+The worker paces at one request/sec,
 retains allowance headers and honours shared `Retry-After`/quota cooldowns.
 Resend's documented default is 10 requests/sec/team; account sending quotas are
 plan-dependent. See [usage limits](https://resend.com/docs/api-reference/rate-limit)
@@ -796,7 +810,7 @@ operator review, rather than an unbounded resend loop.
 Validation: `RUN_SUPPLIER_AUTH_DB_TESTS=1 DATABASE_URL=<local-test-db> node
 test/supplier-auth.integration.mjs` runs the real sync entry point against fake
 Renogy and Resend services in a disposable schema. It covers credential handling,
-renewal, cached tokens, incident recovery, recipients, deduplication, delivery
+renewal, cached tokens, export rejection, incident recovery, daily limits, delivery
 failure, provider cooldown and retry expiry without live provider requests.
 
 Run a one-off sync from the repository root:

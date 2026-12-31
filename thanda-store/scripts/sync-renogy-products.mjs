@@ -434,8 +434,11 @@ async function main() {
   }
   if (!authOnly) { await startDataSync(pool, 'renogy'); syncStarted = true; }
   await ensureAuthenticated();
-  await resolveRenogyAuthFailure(pool);
-  if (authOnly) { console.log('Renogy authentication verified. No catalogue or stock was changed.'); return; }
+  if (authOnly) {
+    await resolveRenogyAuthFailure(pool);
+    console.log('Renogy authentication verified. No catalogue or stock was changed.');
+    return;
+  }
   const rows = await loadProductRows();
   const client = await pool.connect();
   const stats = {
@@ -477,6 +480,9 @@ async function main() {
     client.release();
   }
 
+  // Renogy can accept the account check but reject the export or product
+  // requests. Keep the original incident open until those checks have passed.
+  await resolveRenogyAuthFailure(pool);
   await finishDataSync(pool, 'renogy', {
     status: stats.failed.length || stats.notFound.length ? 'partial' : 'success',
     // Per-product observations remain the stock freshness authority.

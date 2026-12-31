@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import { ensureProductSchema } from '../scripts/product-sync-lib.mjs';
 import { supplierStockObservation } from '../src/lib/data-freshness.mjs';
+import { recordRenogyAuthFailure, supplierAuthAlerts } from '../src/lib/supplier-auth-alerts.mjs';
 
 if (process.env.RUN_RENOGY_STOCK_DB_TESTS !== '1' || !process.env.DATABASE_URL) {
   throw new Error('Set RUN_RENOGY_STOCK_DB_TESTS=1 and a local disposable DATABASE_URL.');
@@ -166,9 +167,12 @@ try {
   await fs.writeFile(csvFile, 'SKU,Description,Stock\nRNG-STOCK-Fallback,Locally saved fixture battery,11\n');
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 
+  await recordRenogyAuthFailure(pool);
+  assert.equal((await supplierAuthAlerts(pool)).length, 1);
   const started = Date.now();
   const result = await run('export');
   const completed = Date.now();
+  assert.equal((await supplierAuthAlerts(pool)).length, 0, 'A completed export and product refresh clears the login warning.');
   assert.equal(result.total, 3); assert.equal(result.synced, 3);
   assert.deepEqual(result.failed, []); assert.deepEqual(result.notFound, []);
   assert.equal(calls.length, 10, 'Exactly four shared export/identity requests plus search/detail per SKU; no extra API probes.');

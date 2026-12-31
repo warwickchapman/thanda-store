@@ -4,6 +4,8 @@ All notable production-facing changes are recorded here. This project does not y
 
 ## Unreleased
 
+- Each administrator now gets at most one Renogy login email per South African calendar day. A successful account check followed by a rejected catalogue export keeps the existing warning open. If the login recovers before a waiting email is due, the Store cancels it.
+
 - Store and Live now use Thanda Accounts. Keep your existing Store password, enter the emailed code once, and open either application in the same browser. Existing quote links still take you to the selected quote. Viewing a customer in Store does not sign you in to other services as that customer.
 - The old Store sign-in endpoints are retired. Invitations and password resets still start in Store. Live diagnostics requires separate approval and an existing permission.
 
